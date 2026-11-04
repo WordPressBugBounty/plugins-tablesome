@@ -218,6 +218,11 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
             if (empty($duplicate_table_name)) {return;}
             $table_cloned = $table->_clone($duplicate_table_name);
             if (!$table_cloned) {return;}
+            // BerlinDB count() casts failed queries to zero. Check the error before accepting an empty source.
+            $source_records_count = $table->count();
+            if ($this->wpdb->last_error !== '') {return false;}
+            // copy() reports an INSERT ... SELECT of zero rows as a failure; a confirmed empty source is copied.
+            if ($source_records_count === 0) {return true;}
             $table_records_copied = $table->copy($duplicate_table_name);
             return $table_records_copied;
         }
@@ -433,13 +438,19 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
         public function get_max_rank_order_value($table_id)
         {
             $min_rank_order = '0|100000:';
-            if (isset($table_id) && $table_id === 0) {
+            // Only a positive integer table id yields a real table. get_table_name() returns ''
+            // for anything else; never run a query built from a non-numeric id.
+            $table_id = filter_var($table_id, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
+            if ($table_id === false) {
                 return $min_rank_order;
             }
 
             global $wpdb;
             $table_name = $this->table_crud_wp->get_table_name($table_id, 1);
-            $query = "select max(rank_order) as rank_order from {$table_name}";
+            if (empty($table_name)) {
+                return $min_rank_order;
+            }
+            $query = "select max(rank_order) as rank_order from `{$table_name}`";
             $rank_order = $wpdb->get_var($query);
             $rank_order = !empty($rank_order) ? $rank_order : $min_rank_order;
             return $rank_order;

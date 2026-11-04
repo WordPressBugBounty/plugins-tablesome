@@ -136,7 +136,13 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             $access_control = isset($table_meta['options']['access_control']) ? $table_meta['options']['access_control'] : [];
             $allow_public_export = isset($access_control['allow_public_export']) ? $access_control['allow_public_export'] : false;
 
-            // When public export is enabled, allow anyone to export.
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            $scoped = $access_controller->scope_private_view_query(['table_id' => $table_id]);
+            if (\is_wp_error($scoped)) {
+                return $scoped;
+            }
+
+            // When public export is enabled, allow anyone permitted by the saved read policy.
             if ($allow_public_export) {
                 return true;
             }
@@ -179,6 +185,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 'REQUIRED_POST_ID' => "Required, Tablesome table ID ",
                 'INVALID_POST' => "Invalid, Tablesome post",
                 'REQUIRED_RECORD_IDS' => "Required, Tablesome table record IDs",
+                'INVALID_RECORD_IDS' => "Invalid, Tablesome table record IDs",
                 'UNABLE_TO_CREATE' => "Unable to create a post.",
             );
 
@@ -199,6 +206,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 'REQUIRED_POST_ID' => 400,    // Bad Request - missing required parameter
                 'INVALID_POST' => 404,        // Not Found - resource doesn't exist
                 'REQUIRED_RECORD_IDS' => 400, // Bad Request - missing required parameter
+                'INVALID_RECORD_IDS' => 400,  // Bad Request - malformed record id
                 'UNABLE_TO_CREATE' => 500,    // Internal Server Error - server-side failure
                 'INVALID_RESPONSE' => 500,    // Internal Server Error - invalid response format
             );
@@ -212,6 +220,12 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 return true;
             }
             return false;
+        }
+
+        /** Title, columns and settings of an existing table (Settings::save() keeps sort and triggers admin-only). */
+        private function can_change_table_settings()
+        {
+            return \current_user_can('manage_options') || \current_user_can('edit_others_posts');
         }
 
         public function get_params($params)
@@ -337,7 +351,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             $event_params = $this->update_style_settings($params, $event_params);
 
             $event_params['table_id'] = $params['table_id'];
-            $event_params['mode'] = $params['mode'];
+            $event_params['mode'] = isset($params['mode']) ? $params['mode'] : '';
             $event_params['triggers_count'] = $this->count_items($params, 'triggers');
             $event_params['columns_count'] = $this->count_items($params, 'columns');
 
@@ -517,10 +531,18 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             // error_log('save_table() $mode : ' . $params['mode']);
             // error_log('save_table() $is_rest_backend : ' . $is_rest_backend);
 
+            if (isset($params['origin_location']) && !isset($params['recordsData']['origin_location'])) {
+                $params['recordsData']['origin_location'] = $params['origin_location'];
+            }
+            $params['recordsData']['table_id'] = $params['table_id'];
+
             // Backend / Admin Area only
             if ($should_create_table) {
-                // Creating/importing tables requires admin permission
-                if (!$this->is_admin_user()) {
+                // Creating/importing tables requires admin permission; saving an existing table requires managing it
+                $is_new_table = empty($params['table_id']);
+                $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+                $can_save_table = $is_new_table ? $this->is_admin_user() : $access_controller->can_manage_table($params['table_id']);
+                if (!$can_save_table) {
                     $this->response = array(
                         'status' => 'failed',
                         'error_code' => 'UNAUTHORIZED',
@@ -528,17 +550,33 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                     );
                     return $this->send_response($params);
                 }
-                
-                // Create a WordPress post of tablesome's post_type (if not update)
-                $params = $this->create_cpt_post($params);
-                $params['update_type'] = 'create';
 
-                if ($params['table_id'] == 0 || empty($params['table_id'])) {
-                    return $this->send_response($params);
+                // Table access is verified above, so the CPT page and imports get backend record authority.
+                if (empty($params['recordsData']['mode'])) {
+                    $params['recordsData']['mode'] = 'editor';
                 }
 
-                // Set table settings (as post_meta)
-                $this->datatable->settings->save($params);
+                // A denied recordsData must not leave a new or renamed post or saved settings behind.
+                $records_authorization = $this->authorize_records_data($params['recordsData'], $is_new_table);
+                if (\is_wp_error($records_authorization)) {
+                    return $records_authorization;
+                }
+
+                // A table owner without edit_others_posts changes only the records of the table.
+                if ($is_new_table || $this->can_change_table_settings()) {
+                    // Create a WordPress post of tablesome's post_type (if not update)
+                    $params = $this->create_cpt_post($params);
+                    $params['update_type'] = 'create';
+
+                    if ($params['table_id'] == 0 || empty($params['table_id'])) {
+                        return $this->send_response($params);
+                    }
+
+                    // Set table settings (as post_meta)
+                    $this->datatable->settings->save($params);
+                } else {
+                    $params['update_type'] = 'edit';
+                }
             } else {
                 // Updating existing table - check ownership and access control
                 $params['update_type'] = 'edit';
@@ -622,10 +660,6 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             }
 
             // CRUD Records (update table records)
-            if (isset($params['origin_location']) && !isset($params['recordsData']['origin_location'])) {
-                $params['recordsData']['origin_location'] = $params['origin_location'];
-            }
-
             $params['recordsData']['table_id'] = $params['table_id'];
             $update_result = $this->update_table_records($params['recordsData']);
 
@@ -640,6 +674,30 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             // error_log('save_table() $this->response : ' . print_r($this->response, true));
 
             return $this->send_response($params);
+        }
+
+        /**
+         * Authorize save_table()'s nested recordsData before the table post or its settings are written.
+         *
+         * @return true|\WP_Error
+         */
+        private function authorize_records_data($records_data, $is_new_table)
+        {
+            if (!$is_new_table) {
+                $prepared = $this->prepare_records_request($records_data);
+                return \is_wp_error($prepared) ? $prepared : true;
+            }
+
+            // A new table has no rows or settings yet: its records need the creator's backend authority.
+            $valid_record_ids = $this->validate_record_ids($records_data);
+            if (\is_wp_error($valid_record_ids)) {
+                return $valid_record_ids;
+            }
+            $origin_location = isset($records_data['origin_location']) ? $records_data['origin_location'] : '';
+            if ($records_data['mode'] !== 'editor' || $origin_location === 'frontend') {
+                return $this->get_rest_error('UNAUTHORIZED');
+            }
+            return true;
         }
 
         public function send_response($params)
@@ -704,6 +762,12 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 'post_content' => isset($params['content']) ? $params['content'] : '',
                 'post_status' => isset($params['table_status']) ? $params['table_status'] : 'publish',
             );
+
+            // Only users who may publish change the status of a table.
+            if (!\current_user_can('publish_posts')) {
+                $current_status = !empty($params['table_id']) ? \get_post_status($params['table_id']) : false;
+                $post_data['post_status'] = $current_status ? $current_status : 'draft';
+            }
 
             // Retain 'private' status if the table is already private
 
@@ -1005,6 +1069,42 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
         public function update_table_records($params)
         {
+            $params = $this->prepare_records_request($params);
+            if (\is_wp_error($params)) {
+                return $params;
+            }
+
+            $table = $this->init_table($params);
+            $params['table_name'] = $table->name;
+            $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
+            $params['query'] = $tablesome_db->query(array(
+                'table_id' => $params['table_id'],
+                'table_name' => $params['table_name'],
+            ));
+
+            $response_data = $this->datatable->run_crud($params);
+            if (\is_wp_error($response_data)) {
+                return $response_data;
+            }
+
+            $response_data = array_merge($response_data, array(
+                'message' => 'Records modified successfully',
+                'status' => 'success',
+                'table_id' => $params['table_id'],
+            ));
+
+            // error_log("update_table_records() final response_data : " . print_r($response_data, true));
+
+            return $response_data;
+        }
+
+        /**
+         * Validate and authorize a records request. Nothing is written.
+         *
+         * @return array|\WP_Error The request ready for run_crud(), or an error.
+         */
+        private function prepare_records_request($params)
+        {
             // error_log('update_table_records : ' . print_r($params, true));
             /* Input Validation */
             $params['mode'] = isset($params['mode']) ? $params['mode'] : '';
@@ -1023,10 +1123,17 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
             $post = \get_post($params['table_id']);
 
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
             $access_info = $this->check_table_access($post);
 
-            if (!$access_info['has_access']) {
+            // Draft, pending and private tables are saved by the users who manage them.
+            if (!$access_info['has_access'] && !$access_controller->can_manage_table($params['table_id'])) {
                 return new \WP_Error($access_info['error_code'], $access_info['message']);
+            }
+
+            // Client mode is a rendering hint, never proof of backend authority.
+            if ($params['mode'] === 'editor' && !$access_controller->has_backend_edit_access($params)) {
+                return $this->get_rest_error('UNAUTHORIZED');
             }
 
             // Security: Authorize record CRUD regardless of caller-supplied mode.
@@ -1039,7 +1146,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 // Require authenticated user before treating ownership as valid (prevent 0 == 0 bypass)
                 $is_table_owner = ($current_user_id > 0 && $post->post_author == $current_user_id);
 
-                if (!$can_edit_others_posts && !$is_table_owner) {
+                if (!$access_controller->can_manage_table($params['table_id'])) {
                     $mode = isset($params['mode']) ? $params['mode'] : '';
                     $origin_location = isset($params['origin_location']) ? $params['origin_location'] : '';
                     $is_frontend_mode = ($mode === 'frontend' || $origin_location === 'frontend');
@@ -1053,7 +1160,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
                     if (!$allowed_via_access_controller) {
                         $error_code = "UNAUTHORIZED";
-                        return new \WP_Error($error_code, $this->get_error_message($error_code));
+                        return $this->get_rest_error($error_code);
                     }
                 }
             }
@@ -1063,25 +1170,91 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             //     return new \WP_Error($error_code, $this->get_error_message($error_code));
             // }
 
-            $table = $this->init_table($params);
-            $params['table_name'] = $table->name;
-            $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
-            $params['query'] = $tablesome_db->query(array(
-                'table_id' => $params['table_id'],
-                'table_name' => $params['table_name'],
-            ));
+            $valid_record_ids = $this->validate_record_ids($params);
+            if (\is_wp_error($valid_record_ids)) {
+                return $valid_record_ids;
+            }
 
-            $response_data = $this->datatable->run_crud($params);
+            // init_table() applies columns_deleted, so authorize the whole request first.
+            return $this->authorize_record_changes($params, $access_controller);
+        }
 
-            $response_data = array_merge($response_data, array(
-                'message' => 'Records modified successfully',
-                'status' => 'success',
-                'table_id' => $params['table_id'],
-            ));
+        /**
+         * Authorize column changes, inserts, updates of changed rows and deletes before any of them is applied.
+         *
+         * @return array|\WP_Error The request with only changed updated records and existing delete ids, or a 403 error.
+         */
+        private function authorize_record_changes($params, $access_controller)
+        {
+            $is_backend = $access_controller->has_backend_edit_access($params);
+            $has_column_changes = !empty($params['columns_deleted']) || !empty($params['columns_duplicated']) || !empty($params['columns_inserted']);
+            // Column ops change the table structure: owners without edit_others_posts change only records.
+            if ($has_column_changes && (!$is_backend || !$this->can_change_table_settings())) {
+                return $this->get_rest_error('UNAUTHORIZED');
+            }
 
-            // error_log("update_table_records() final response_data : " . print_r($response_data, true));
+            if (!$is_backend && $this->datatable->records->has_new_records($params)) {
+                $permissions = $access_controller->get_permissions($params['meta_data']);
+                if (empty($permissions['can_add_records'])) {
+                    return $this->get_rest_error('UNAUTHORIZED');
+                }
+            }
 
-            return $response_data;
+            // Updates of changed rows the actor may not edit are skipped and reported, not denied.
+            // Backend authority may edit every row: run_crud() filters its updates after the column changes.
+            $params['records_updated_filtered'] = false;
+            $params['skipped_records'] = [];
+            if (!$is_backend && !empty($params['records_updated'])) {
+                $db_records = $this->datatable->get_db_records($params['table_id']);
+                $changed_records = $this->datatable->get_changed_records($params['table_id'], $params['records_updated'], $db_records, $params['meta_data'], true);
+                $updates = $this->datatable->records->filter_record_updates($params, $changed_records);
+                // Changed rows from an actor who cannot update this table at all (no frontend editing for them).
+                if ($updates['denied']) {
+                    return $this->get_rest_error('UNAUTHORIZED');
+                }
+                $params['records_updated'] = $updates['records'];
+                $params['skipped_records'] = $updates['skipped'];
+                $params['records_updated_filtered'] = true;
+            }
+
+            $record_ids = isset($params['records_deleted']) ? $params['records_deleted'] : [];
+            $deletable_record_ids = $this->datatable->records->get_deletable_record_ids($params, $record_ids);
+            if (\is_wp_error($deletable_record_ids)) {
+                return $deletable_record_ids;
+            }
+            $params['records_deleted'] = $deletable_record_ids;
+            return $params;
+        }
+
+        /**
+         * @return true|\WP_Error A 400 error if records_deleted or a records_updated record_id holds a malformed id.
+         */
+        private function validate_record_ids($params)
+        {
+            $record_ids = !empty($params['records_deleted']) ? $params['records_deleted'] : [];
+            $records = !empty($params['records_updated']) ? $params['records_updated'] : [];
+            if (!is_array($record_ids) || !is_array($records)) {
+                return $this->get_rest_error('INVALID_RECORD_IDS');
+            }
+            foreach ($records as $record) {
+                if (!is_array($record)) {
+                    return $this->get_rest_error('INVALID_RECORD_IDS');
+                }
+                if (isset($record['record_id'])) {
+                    $record_ids[] = $record['record_id'];
+                }
+            }
+            foreach ($record_ids as $record_id) {
+                if (!$this->is_valid_record_id($record_id)) {
+                    return $this->get_rest_error('INVALID_RECORD_IDS');
+                }
+            }
+            return true;
+        }
+
+        private function is_valid_record_id($record_id)
+        {
+            return (is_int($record_id) && $record_id >= 0) || (is_string($record_id) && ctype_digit($record_id));
         }
 
         public function init_table($params)
@@ -1101,8 +1274,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             $table_id = $request->get_param('table_id');
             $mode = isset($params['mode']) ? $params['mode'] : '';
             if (empty($table_id)) {
-                $error_code = "REQUIRED_POST_ID";
-                return new \WP_Error($error_code, $this->get_error_message($error_code));
+                return $this->get_rest_error('REQUIRED_POST_ID');
             }
 
             $record_ids = $request->get_param("record_ids");
@@ -1112,7 +1284,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             $access_info = $this->check_table_access($post);
 
             if (!$access_info['has_access']) {
-                return new \WP_Error($access_info['error_code'], $access_info['message']);
+                return $this->get_rest_error($access_info['error_code']);
             }
 
             // Security: Check if user has permission to delete records from this table
@@ -1122,14 +1294,17 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             // Security: Verify user is authenticated before checking ownership (prevent 0 == 0 bypass)
             $is_table_owner = ($current_user_id > 0 && $post && $post->post_author == $current_user_id);
             
-            if (!$can_edit_others_posts && !$is_table_owner) {
-                $error_code = "UNAUTHORIZED";
-                return new \WP_Error($error_code, $this->get_error_message($error_code));
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            if (!$access_controller->can_manage_table($table_id)) {
+                return $this->get_rest_error('UNAUTHORIZED');
             }
 
-            if (empty($record_ids)) {
-                $error_code = "REQUIRED_RECORD_IDS";
-                return new \WP_Error($error_code, $this->get_error_message($error_code));
+            if (empty($record_ids) || !is_array($record_ids)) {
+                return $this->get_rest_error('REQUIRED_RECORD_IDS');
+            }
+            $valid_delete_ids = $this->validate_record_ids(['records_deleted' => $record_ids]);
+            if (\is_wp_error($valid_delete_ids)) {
+                return $valid_delete_ids;
             }
 
             $message = 'Records removed successfully';
@@ -1144,13 +1319,20 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             ));
             $args['table_id'] = $post->ID;
             $args['query'] = $query;
-            $args['mode'] = $mode;
+            // This endpoint has already verified backend table-management access.
+            $args['mode'] = 'editor';
+            $args['origin_location'] = 'backend';
             $args['meta_data'] = $table_meta;
             $delete_records = $this->datatable->records->delete_records($args, $record_ids);
+            if (\is_wp_error($delete_records)) {
+                return $delete_records;
+            }
 
             $response_data = array(
                 'message' => $message,
-                'status' => ($delete_records) ? 'success' : 'failed',
+                // Errors returned above. Ids without a row are skipped, so a repeated delete is an idempotent success.
+                'status' => 'success',
+                'deleted_records_count' => $delete_records,
             );
             return \rest_ensure_response($response_data);
         }

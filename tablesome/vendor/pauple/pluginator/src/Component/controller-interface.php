@@ -1,8 +1,8 @@
 <?php
 
-namespace \Pauple\Pluginator\Component;
+namespace Pauple\Pluginator\Component;
 
-if (!class_exists('\Pauple\Pluginator\Component\Controller_Interface')) {
+if (!interface_exists('\Pauple\Pluginator\Component\Controller_Interface', false)) {
 
     interface Controller_Interface
     { 

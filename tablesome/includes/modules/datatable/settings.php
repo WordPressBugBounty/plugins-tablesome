@@ -29,7 +29,10 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Settings')) {
             // Filter out global-only settings from display options before saving
             $filtered_display = $this->filter_global_only_settings($params['display']);
 
-            set_tablesome_table_triggers($params['table_id'], $params['triggers']);
+            // Workflows can create users with any role, so only Admin User can change the triggers
+            if ($this->is_admin_user()) {
+                set_tablesome_table_triggers($params['table_id'], $params['triggers']);
+            }
 
             set_tablesome_data($params['table_id'],
                 array(

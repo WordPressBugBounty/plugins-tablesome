@@ -98,9 +98,9 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
 
             $allowed_cells = [];
             foreach ($data as $column_name => $value) {
-                $column_id = str_replace('column_', '', $column_name);
-                if (is_numeric($column_id)) {
-                    if (in_array($column_id, $active_editable_columns)) {
+                // column_N_meta follows column N.
+                if (preg_match('/^column_(\d+)(_meta)?$/', $column_name, $matches)) {
+                    if (in_array($matches[1], $active_editable_columns)) {
                         $allowed_cells[$column_name] = $value;
                     }
                 } else {
@@ -132,10 +132,17 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
                 }
             }
 
-            // Update the record using berlinDB
-            $result = $query->update_item($record_id, $user_record);
+            // Update the record using berlinDB. Its validate_item() strips slashes from every string
+            // (it expects slashed input), so slash the values to store them as sent.
+            $result = $query->update_item($record_id, wp_slash($user_record));
 
-            return !empty($result) ? $result : false;
+            // Berlin-DB reports zero affected SQL rows as false. Distinguish an error-free
+            // no-op from an actual storage error without changing the shared database library.
+            if ($result === true || ($result === false && $this->wpdb->last_error === ''
+                && $this->wpdb->rows_affected === 0 && preg_match('/^\s*UPDATE\b/i', $this->wpdb->last_query))) {
+                return 0;
+            }
+            return $result;
         }
 
         public function get_additional_data($data)
@@ -154,32 +161,26 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
 
         public function can_user_delete_record($record_id, $args, $table_meta_data)
         {
-            $permissions = $this->access_controller->get_permissions($table_meta_data);
-            $can_edit = isset($permissions['can_edit']) ? $permissions['can_edit'] : false;
-            $can_delete_own_records = isset($permissions['can_delete_own_records']) ? $permissions['can_delete_own_records'] : false;
-
-            $mode = isset($args['mode']) ? $args['mode'] : '';
-            $is_admin = ($mode == 'editor');
-
-            $can_delete = false;
-
-            $current_user = get_tablesome_user_details();
-            $is_administrator = isset($current_user['is_administrator']) ? $current_user['is_administrator'] : false;
-
-            if ($is_admin || ($is_administrator && $can_edit)) {
-                $can_delete = true;
-                return $can_delete;
+            $db_record = $this->get_db_record($record_id, $args);
+            if (!$db_record) {
+                return false;
+            }
+            if ($this->access_controller->has_backend_edit_access($args)) {
+                return true;
             }
 
-            if ($can_edit && $can_delete_own_records) {
-                $db_record = $this->get_db_record($record_id, $args);
-                $record_created_by_current_user = isset($db_record->author_id) && $db_record->author_id == $current_user['user_id'];
-                if ($record_created_by_current_user) {
-                    $can_delete = true;
-                }
+            $current_user = wp_get_current_user();
+            $permissions = $this->access_controller->get_permissions($table_meta_data, $current_user);
+            if (empty($permissions['can_edit'])) {
+                return false;
             }
-
-            return $can_delete;
+            if ($this->access_controller->is_site_admin_with_user($current_user)) {
+                return true;
+            }
+            // Use the same all/own/email policy that produced the frontend controls.
+            return $this->access_controller->can_delete_record(
+                $db_record, $table_meta_data, $permissions, $current_user, $current_user->ID
+            );
         }
 
         public function get_db_record($record_id, $args)

@@ -46,7 +46,9 @@ if (!class_exists('\Tablesome\Components\Table\Filter_Table_Model')) {
                 return $itemsProps;
             }
 
-            if (!empty($filters) && isset($filters[0]) && !empty($filters[0]) && isset($filters[0]["conditions"]) && !empty($filters[0]["conditions"])) {
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            // Private conditions are validated against the live schema in get_records().
+            if (!$access_controller->get_private_view_filter($table_id) && !empty($filters) && isset($filters[0]) && !empty($filters[0]) && isset($filters[0]["conditions"]) && !empty($filters[0]["conditions"])) {
                 $this->collection["where"] = $this->get_transformed_filters($filters);
             }
 
@@ -76,6 +78,11 @@ if (!class_exists('\Tablesome\Components\Table\Filter_Table_Model')) {
             $args['collection'] = $this->collection;
             $args['table_meta'] = $this->collection['table_meta'];
             $args['where'] = isset($this->collection['where']) ? $this->collection['where'] : [];
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            $args = $access_controller->scope_private_view_query($args);
+            if (is_wp_error($args)) {
+                return [];
+            }
             $rows = $this->tablesome_db->get_rows($args);
 
             // error_log(' rows : ' . print_r($rows, true));

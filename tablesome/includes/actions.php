@@ -66,8 +66,8 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             //#1150: Exclude columns not working in elementor table shortcode builder
             add_action( "elementor/editor/before_enqueue_scripts", [$this, "enqueue_shortcode_builder_script"] );
             add_action( 'before_delete_post', function ( $postId ) {
-                global $post;
-                if ( isset( $post ) && $post->post_type != TABLESOME_CPT ) {
+                // Check the post being deleted, not the global $post (unset in admin actions and REST).
+                if ( get_post_type( $postId ) !== TABLESOME_CPT ) {
                     return;
                 }
                 // $table = new \Tablesome\Includes\Core\Table();
@@ -152,14 +152,21 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                 wp_safe_redirect( $pluginator_security_agent->add_query_arg( $default_params, admin_url( 'edit.php' ) ) );
                 exit;
             }
-            // Nonce verification
-            if ( !isset( $_GET['tablesome_duplicate_nonce'] ) || !wp_verify_nonce( $_GET['tablesome_duplicate_nonce'], TABLESOME_PLUGIN_BASE ) ) {
+            // Get the table id from the URL
+            $table_id = absint( $_GET['table_id'] );
+            // Nonce verification for this table.
+            if ( !isset( $_GET['tablesome_duplicate_nonce'] ) || !wp_verify_nonce( $_GET['tablesome_duplicate_nonce'], 'tablesome_duplicate_table_' . $table_id ) ) {
                 $default_params['status'] = 'SESSION_EXPIRED';
                 wp_safe_redirect( $pluginator_security_agent->add_query_arg( $default_params, admin_url( 'edit.php' ) ) );
                 exit;
             }
-            // Get the table id from the URL
-            $table_id = absint( $_GET['table_id'] );
+            // Capability check: the caller must be able to edit this table AND to create tables.
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            if ( !$access_controller->can_duplicate_table( $table_id ) ) {
+                $default_params['status'] = 'PERMISSION_DENIED';
+                wp_safe_redirect( $pluginator_security_agent->add_query_arg( $default_params, admin_url( 'edit.php' ) ) );
+                exit;
+            }
             // Get the table data
             $post = get_post( $table_id );
             if ( !isset( $post ) || empty( $post ) ) {
@@ -190,14 +197,21 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                 wp_safe_redirect( $pluginator_security_agent->add_query_arg( $default_params, admin_url( 'edit.php' ) ) );
                 exit;
             }
-            // Nonce verification
-            if ( !isset( $_GET['tablesome_empty_table_nonce'] ) || !wp_verify_nonce( $_GET['tablesome_empty_table_nonce'], TABLESOME_PLUGIN_BASE ) ) {
+            // Get the table id from the URL
+            $table_id = absint( $_GET['table_id'] );
+            // Nonce verification for this table.
+            if ( !isset( $_GET['tablesome_empty_table_nonce'] ) || !wp_verify_nonce( $_GET['tablesome_empty_table_nonce'], 'tablesome_empty_table_' . $table_id ) ) {
                 $default_params['status'] = 'SESSION_EXPIRED';
                 wp_safe_redirect( $pluginator_security_agent->add_query_arg( $default_params, admin_url( 'edit.php' ) ) );
                 exit;
             }
-            // Get the table id from the URL
-            $table_id = absint( $_GET['table_id'] );
+            // Capability check: emptying a table edits the table post, so require edit_post on it.
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            if ( !$access_controller->can_empty_table( $table_id ) ) {
+                $default_params['status'] = 'PERMISSION_DENIED';
+                wp_safe_redirect( $pluginator_security_agent->add_query_arg( $default_params, admin_url( 'edit.php' ) ) );
+                exit;
+            }
             // Get the table data
             $post = get_post( $table_id );
             if ( !isset( $post ) || empty( $post ) ) {
@@ -598,6 +612,17 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             foreach ( $submenu_pages as $submenu_page ) {
                 $this->add_submenu_page( $submenu_page );
             }
+            // Only admins create or import tables (POST /tables returns 403 for everyone else). Hide the entries
+            // but keep the pages registered: tablesome_admin_page is also the Edit Table page editors use.
+            if ( !current_user_can( 'manage_options' ) ) {
+                remove_submenu_page( 'edit.php?post_type=' . TABLESOME_CPT, 'tablesome_admin_page' );
+                remove_submenu_page( 'edit.php?post_type=' . TABLESOME_CPT, 'tablesome-import' );
+                // get_admin_page_title() reads $submenu: keep the screen title of the hidden pages.
+                $current_page = ( isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '' );
+                if ( $current_page === 'tablesome_admin_page' || $current_page === 'tablesome-import' ) {
+                    $GLOBALS['title'] = $submenu_pages[( $current_page === 'tablesome_admin_page' ? 0 : 1 )]['title'];
+                }
+            }
         }
 
         public function add_submenu_page( $submenu_page ) {
@@ -757,10 +782,11 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             // $script = "<script>";
             // $script .= "window.tablesomeTriggers = " . json_encode($enqueue_data) . ";";
             // $script .= "</script>";
+            // Printed inside <script> (front end and admin): hex-escape < > & ' " so no trigger string can close the script or open "<!--".
             ?>
             <script>
                 window.tablesomeTriggers = <?php 
-            echo wp_json_encode( $enqueue_data );
+            echo wp_json_encode( $enqueue_data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
             ?> ;
             </script>
 
@@ -822,7 +848,8 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             if ( empty( $tablesome_tables_collection ) ) {
                 return;
             }
-            $json_data = wp_json_encode( $tablesome_tables_collection );
+            // Printed inside <script>: hex-escape < > & ' " so no value can close the script or open "<!--".
+            $json_data = wp_json_encode( $tablesome_tables_collection, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
             // $script = "<script type='text/javascript'>";
             // $script .= "window.tablesomeTables = " . tablesome_json_encode($tablesome_tables_collection) . ";";
             // $script .= "</script>";
@@ -857,7 +884,7 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                 ) );
             }
             $script = "<script>";
-            $script .= "window.tablesomeAllTables = " . wp_json_encode( $tables ) . ";";
+            $script .= "window.tablesomeAllTables = " . wp_json_encode( $tables, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT ) . ";";
             $script .= "</script>";
             echo $script;
         }

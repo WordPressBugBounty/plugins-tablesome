@@ -61,6 +61,13 @@ if (!class_exists('\Tablesome\Components\Table\Controller')) {
 
             $filter_table_action_meta = $utils->get_workflow_action_meta($table_id, 9);
             $can_filter_table_data = !empty($filter_table_action_meta) && $is_premium_and_not_dashboard_page;
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            if (!is_admin() && !$access_controller->is_site_admin() && $access_controller->get_private_view_filter($table_id)) {
+                // A saved private view must not become public when a license expires, or be
+                // bypassed by another table-load action. The saved filter controls its rows.
+                $can_filter_table_data = true;
+                $can_load_other_cpt_data = false;
+            }
 
             $load_from_gsheet_action_meta = $utils->get_workflow_action_meta($table_id, 17);
             $load_from_gsheet = !empty($load_from_gsheet_action_meta) && $is_premium;
@@ -79,7 +86,7 @@ if (!class_exists('\Tablesome\Components\Table\Controller')) {
 
                 $collectionProps["pagination"] = false;
                 $tablesome_tables_collection[] = $this->other_cpt_model->get_viewProps($collectionProps);
-            } elseif ($can_filter_table_data && !current_user_can('administrator')) {
+            } elseif ($can_filter_table_data && !$access_controller->is_site_admin()) {
                 $collectionProps = $this->model->get_collectionProps($args);
                 $collectionProps["table_id"] = $table_id;
                 $collectionProps["filter_table_action_meta"] = $filter_table_action_meta;

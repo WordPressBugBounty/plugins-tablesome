@@ -11,22 +11,48 @@ if (!class_exists('\Tablesome\Components\TablesomeDB\Access_Controller')) {
 
         public function can_update_table($args)
         {
-            // default
-            $user_can_update = false;
-
             $table_meta_data = isset($args['meta_data']) ? $args['meta_data'] : [];
             $permissions = $this->get_permissions($table_meta_data);
-
             $mode = isset($args['mode']) ? $args['mode'] : '';
-            $is_admin_area = ($mode == 'editor');
-            $user_can_edit = isset($permissions['can_edit']) ? $permissions['can_edit'] : false;
-
-            if ($is_admin_area || $user_can_edit) {
-                $user_can_update = true;
-                return $user_can_update;
+            if ($mode === 'editor') {
+                return $this->has_backend_edit_access($args);
             }
+            return !empty($permissions['can_edit']);
+        }
 
-            return $user_can_update;
+        public function can_manage_table($table_id)
+        {
+            $user_id = get_current_user_id();
+            $post = get_post($table_id);
+            return $user_id > 0 && $post && $post->post_type === TABLESOME_CPT
+                && (current_user_can('manage_options') || current_user_can('edit_others_posts')
+                    || (int) $post->post_author === $user_id);
+        }
+
+        /**
+         * Empty Table (admin_action_empty_the_tablesome_table) edits the table post. The table-list
+         * row action and its handler both use this, so the link shows only when the action works.
+         */
+        public function can_empty_table($table_id)
+        {
+            $post = get_post($table_id);
+            return $post && $post->post_type === TABLESOME_CPT && current_user_can('edit_post', $post->ID);
+        }
+
+        /**
+         * Duplicate (admin_action_duplicate_the_tablesome_table) also creates a table, and
+         * create_posts is mapped to manage_options for the Tablesome CPT (cpt.php).
+         */
+        public function can_duplicate_table($table_id)
+        {
+            return $this->can_empty_table($table_id) && current_user_can('manage_options');
+        }
+
+        public function has_backend_edit_access($args)
+        {
+            return isset($args['mode']) && $args['mode'] === 'editor'
+                && (!isset($args['origin_location']) || $args['origin_location'] !== 'frontend')
+                && $this->can_manage_table(isset($args['table_id']) ? $args['table_id'] : 0);
         }
 
         public function get_permissions($table_meta, $current_user = null)
@@ -93,21 +119,16 @@ if (!class_exists('\Tablesome\Components\TablesomeDB\Access_Controller')) {
         public function is_user_role_allowed_in_settings($access_control, $current_user = null)
         {
             $allowed_roles = isset($access_control['allowed_roles']) ? $access_control['allowed_roles'] : [];
-            $allowed_roles[] = "administrator";
             if ($current_user === null) {
                 $current_user = wp_get_current_user();
             }
-            $user_role = isset($current_user->roles[0]) ? $current_user->roles[0] : '';
-            $user_can_allow_to_modify = in_array($user_role, $allowed_roles) ? true : false;
-            return $user_can_allow_to_modify;
+            return $current_user && $current_user->ID > 0
+                && count(array_intersect((array) $current_user->roles, (array) $allowed_roles)) > 0;
         }
 
         public function is_site_admin()
         {
-            $is_administrator = in_array('administrator', wp_get_current_user()->roles);
-            $is_super_admin = is_super_admin();
-
-            return $is_administrator || $is_super_admin;
+            return $this->is_site_admin_with_user();
         }
 
         public function is_site_admin_with_user($current_user = null)
@@ -115,10 +136,117 @@ if (!class_exists('\Tablesome\Components\TablesomeDB\Access_Controller')) {
             if ($current_user === null) {
                 $current_user = wp_get_current_user();
             }
-            $is_administrator = in_array('administrator', $current_user->roles);
-            $is_super_admin = is_super_admin();
+            return $current_user && $current_user->ID > 0
+                && (user_can($current_user, 'manage_options')
+                    || (is_multisite() && is_super_admin($current_user->ID)));
+        }
 
-            return $is_administrator || $is_super_admin;
+        /**
+         * A saved Filter Table condition that matches the authenticated identity is a private view.
+         * Own Records is deliberately not a read policy. Read this from saved workflows, never
+         * from shortcode/request filters, and keep it effective if Premium eligibility expires.
+         */
+        public function get_private_view_filter($table_id)
+        {
+            $utils = new \Tablesome\Includes\Utils();
+            $action = $utils->get_workflow_action_meta($table_id, 9);
+            $filters = isset($action['filters']) && is_array($action['filters']) ? $action['filters'] : [];
+            foreach ($filters as $group) {
+                $conditions = isset($group['conditions']) && is_array($group['conditions']) ? $group['conditions'] : [];
+                foreach ($conditions as $condition) {
+                    $operand = isset($condition['operand_2']) && is_array($condition['operand_2']) ? $condition['operand_2'] : [];
+                    if ((isset($operand['value']) && $operand['value'] === 'current_user')
+                        || (isset($operand['extra_options']) && $operand['extra_options'] === 'current_user_email')
+                        || (isset($condition['operand_2']) && $condition['operand_2'] === 'current_user')) {
+                        return $action;
+                    }
+                }
+            }
+            return [];
+        }
+
+        /** Apply a configured private view to a public-facing read, including exports. */
+        public function scope_private_view_query($args)
+        {
+            $action = $this->get_private_view_filter($args['table_id']);
+            // Site managers retain their existing unrestricted read access.
+            if (empty($action) || $this->is_site_admin()
+                || (is_admin() && $this->can_manage_table($args['table_id']))) {
+                return $args;
+            }
+            if (get_current_user_id() <= 0) {
+                return new \WP_Error('UNAUTHORIZED', __('Please log in to view these records.', 'tablesome'), ['status' => 403]);
+            }
+            $conditions = $this->private_view_conditions($args['table_id'], $action);
+            if (is_wp_error($conditions)) {
+                return $conditions;
+            }
+            $current_user = wp_get_current_user();
+            foreach ($action['filters'] as $group) {
+                foreach (isset($group['conditions']) ? $group['conditions'] : [] as $condition) {
+                    if (isset($condition['operand_2']['extra_options'])
+                        && $condition['operand_2']['extra_options'] === 'current_user_email'
+                        && !is_email(trim((string) $current_user->user_email))) {
+                        return new \WP_Error('UNAUTHORIZED', __('Your account needs a valid email address to view these records.', 'tablesome'), ['status' => 403]);
+                    }
+                }
+            }
+            $args['where'] = array_merge(isset($args['where']) && is_array($args['where']) ? $args['where'] : [], $conditions);
+            return $args;
+        }
+
+        /** Never let the display query builder silently discard a saved privacy predicate. */
+        private function private_view_conditions($table_id, $action)
+        {
+            $invalid = new \WP_Error('PRIVATE_VIEW_INVALID', __('The saved private view cannot be enforced. Contact the table administrator.', 'tablesome'), ['status' => 403]);
+            $crud = new \Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP();
+            $table_name = $crud->get_table_name($table_id);
+            $mysql = new \Tablesome\Includes\Modules\Myque\Mysql();
+            $definitions = $mysql->get_table_columns($table_name);
+            $columns = array_column($definitions, 'Field');
+            $storage_types = array_column($definitions, 'Type', 'Field');
+            $filter = new \Tablesome\Components\Table\Filter_Table_Model();
+            $conditions = [];
+            foreach ($action['filters'] as $group) {
+                if (!is_array($group) || empty($group['conditions']) || !is_array($group['conditions'])) {
+                    return $invalid;
+                }
+                foreach ($group['conditions'] as $condition) {
+                    if (!is_array($condition) || !isset($condition['operand_1']['id'], $condition['operand_1']['data_type'], $condition['operator'])
+                        || !is_scalar($condition['operand_1']['id']) || !is_string($condition['operator'])
+                        || !isset($condition['operand_2']) || !is_array($condition['operand_2'])
+                        || !array_key_exists('value', $condition['operand_2']) || !is_scalar($condition['operand_2']['value'])
+                        || !isset($condition['operand_2']['meta']) || !is_array($condition['operand_2']['meta'])) {
+                        return $invalid;
+                    }
+                    foreach ($condition['operand_2']['meta'] as $meta) {
+                        if (!is_array($meta) || !isset($meta['id'], $meta['value']) || !is_scalar($meta['id']) || !is_scalar($meta['value'])) {
+                            return $invalid;
+                        }
+                    }
+                    $operand = $condition['operand_2'];
+                    $email = isset($operand['extra_options']) && $operand['extra_options'] === 'current_user_email';
+                    $identity = $email || $operand['value'] === 'current_user';
+                    if ($identity && ($condition['operator'] !== '='
+                        || !in_array($condition['operand_1']['data_type'], $email ? ['string', 'text'] : ['number', 'string', 'text'], true))) {
+                        return $invalid;
+                    }
+                    $transformed = $filter->get_transformed_filters([['conditions' => [$condition]]]);
+                    if (count($transformed) !== 1 || !in_array($transformed[0]['operand_1'], $columns, true)
+                        || $mysql->convert_conditions_to_sql_string($transformed, $table_name) === '') {
+                        return $invalid;
+                    }
+                    $storage_type = isset($storage_types[$transformed[0]['operand_1']]) ? strtolower($storage_types[$transformed[0]['operand_1']]) : '';
+                    // MySQL otherwise coerces a string email to zero against a numeric column.
+                    if (($email && !preg_match('/^(?:var)?char|^(?:tiny|medium|long)?text/', $storage_type))
+                        || ($identity && $condition['operand_1']['data_type'] === 'number'
+                            && !preg_match('/^(?:tinyint|smallint|mediumint|int|bigint|decimal|numeric|float|double|real|bit)\b/', $storage_type))) {
+                        return $invalid;
+                    }
+                    $conditions[] = $transformed[0];
+                }
+            }
+            return $conditions;
         }
 
         public function can_edit_record($record, $table_meta, $record_edit_access, $current_user = null, $current_user_id = null)

@@ -42,7 +42,13 @@ if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP')) {
          */
         public function get_table_name($table_id, $prefix = 1)
         {
-            if (!is_numeric($table_id)) {return $table_id;}
+            // A Tablesome table id is always a positive integer post id. Reject anything else
+            // so a non-numeric id can never be concatenated into a SQL identifier. All callers
+            // pass a table/post id, never a pre-built table name.
+            $table_id = filter_var($table_id, FILTER_VALIDATE_INT, array('options' => array('min_range' => 1)));
+            if ($table_id === false) {
+                return '';
+            }
 
             $table_name = TABLESOME_TABLE_NAME . '_' . $table_id;
             if ($prefix == 0) {

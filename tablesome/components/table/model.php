@@ -447,6 +447,12 @@ if (!class_exists('\Tablesome\Components\Table\Model')) {
             $args['collection'] = $collection;
             $args['table_meta'] = $this->table_meta;
 
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            $args = $access_controller->scope_private_view_query($args);
+            if (is_wp_error($args)) {
+                return [];
+            }
+
             // New Method
             $rows = $this->tablesome_db->get_rows($args);
 

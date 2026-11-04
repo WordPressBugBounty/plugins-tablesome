@@ -17,7 +17,10 @@ if (!class_exists('\Tablesome\Components\CellTypes\Date')) {
             }
 
             // Given cellValue came from JS as a string, We are converting that to numeric value.
-            settype($cell["value"], "double");
+            // Only timestamps: a date string such as "2024-04-25" would become 2024.
+            if (is_numeric($cell["value"])) {
+                settype($cell["value"], "double");
+            }
             $cell["html"] = isset($cell["html"]) && !empty($cell["html"]) ? $cell["html"] : "";
             
             return $cell;

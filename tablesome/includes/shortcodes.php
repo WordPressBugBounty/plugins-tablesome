@@ -22,12 +22,9 @@ if (!class_exists('\Tablesome\Includes\Shortcodes')) {
             $defaults = $this->default_args();
             $args = array_merge($defaults, $atts);
             // $args = shortcode_atts($defaults, $atts);
-            
-            // Sanitize exclude_columns_from_search parameter
-            if (isset($args['exclude_columns_from_search'])) {
-                $args['exclude_columns_from_search'] = sanitize_text_field($args['exclude_columns_from_search']);
-            }
-            
+
+            $args = $this->sanitize_args($args);
+
             $is_valid_table = $this->validate($args);
 
             if (!$is_valid_table) {
@@ -38,6 +35,60 @@ if (!class_exists('\Tablesome\Includes\Shortcodes')) {
             $Actions->handle_frontend_assets($args['table_id'], 'tablesome_shortcode');
             $table = new \Tablesome\Components\Table\Controller();
             return $table->get_view($args);
+        }
+
+        /**
+         * Sanitize every shortcode attribute at the boundary, before it reaches the table
+         * controller, the DB layer or the rendered HTML.
+         *
+         * - table_id / post_id are post ids: cast to a non-negative integer. post_id overrides
+         *   the table id that is loaded, so it must reference a published Tablesome table; if it
+         *   does not, it is dropped and the render falls back to table_id. This blocks a
+         *   non-numeric post_id from ever reaching get_table_name()/the SQL identifier.
+         * - exclude_column_ids is a comma-separated list of column ids: keep integers only.
+         * - exclude_columns_from_search is a comma list handled as text.
+         */
+        private function sanitize_args($args)
+        {
+            if (isset($args['table_id'])) {
+                $args['table_id'] = absint($args['table_id']);
+            }
+
+            if (isset($args['post_id'])) {
+                $post_id = absint($args['post_id']);
+                if ($post_id > 0 && $this->is_published_table($post_id)) {
+                    $args['post_id'] = $post_id;
+                } else {
+                    unset($args['post_id']);
+                }
+            }
+
+            if (isset($args['exclude_column_ids'])) {
+                $args['exclude_column_ids'] = $this->sanitize_id_list($args['exclude_column_ids']);
+            }
+
+            if (isset($args['exclude_columns_from_search'])) {
+                $args['exclude_columns_from_search'] = sanitize_text_field($args['exclude_columns_from_search']);
+            }
+
+            return $args;
+        }
+
+        /** Keep only integers from a comma-separated list, re-joined with commas. */
+        private function sanitize_id_list($value)
+        {
+            if (is_array($value)) {
+                $value = implode(',', $value);
+            }
+            $ids = array_filter(array_map('absint', explode(',', (string) $value)));
+            return implode(',', $ids);
+        }
+
+        /** True when $post_id is a published Tablesome table. */
+        private function is_published_table($post_id)
+        {
+            $post = get_post($post_id);
+            return $post && $post->post_type === TABLESOME_CPT && $post->post_status === 'publish';
         }
 
         private function default_args()

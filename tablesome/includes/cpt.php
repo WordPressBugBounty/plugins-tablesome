@@ -22,6 +22,27 @@ if (!class_exists('\Tablesome\Includes\Cpt')) {
         public function register()
         {
             add_action('init', array($this, 'register_post_type_with_taxonomy'));
+            add_filter('map_meta_cap', array($this, 'map_table_post_caps'), 10, 4);
+        }
+
+        /**
+         * A table owner without edit_others_posts changes only the records of the table (through the
+         * plugin's REST routes, which use Access_Controller::can_manage_table()). Editing or deleting
+         * the table post itself (core REST, Quick Edit, post.php, trash) needs edit_others_posts.
+         */
+        public function map_table_post_caps($caps, $cap, $user_id, $args)
+        {
+            if (!in_array($cap, array('edit_post', 'delete_post'), true) || empty($args[0])) {
+                return $caps;
+            }
+            $post = get_post($args[0]);
+            if (!$post || $post->post_type !== TABLESOME_CPT) {
+                return $caps;
+            }
+            if (!user_can($user_id, 'edit_others_posts') && !user_can($user_id, 'manage_options')) {
+                $caps[] = 'do_not_allow';
+            }
+            return $caps;
         }
 
         /* Register post type on activation hook cause can't call other filter and actions */
@@ -82,6 +103,9 @@ if (!class_exists('\Tablesome\Includes\Cpt')) {
                 'show_in_nav_menus' => false,
                 'show_in_rest' => true,
                 'map_meta_cap' => true,
+                // Only admins create tables (as POST /tablesome/v1/tables). Without this, create_posts is
+                // edit_posts, and Contributors/Authors could create tables through /wp/v2/tablesome_cpt.
+                'capabilities' => array('create_posts' => 'manage_options'),
                 'can_export' => true,
                 'has_archive' => true,
                 'exclude_from_search' => isset($exclude_from_search) ? $exclude_from_search : false,

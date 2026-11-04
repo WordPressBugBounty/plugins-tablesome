@@ -22,8 +22,10 @@ if (!class_exists('\Tablesome\Components\Table\View')) {
             $container_classes = $table_mode . " ";
             $container_classes .= !$this->collection['customstyle'] && $table_mode == 'read-only' ? "tablesome__customstyle " : "";
             $container_classes .= $this->get_display_classes($this->collection);
+            $container_classes = $this->sanitize_classes($container_classes);
 
             $exclude_column_ids = isset($this->collection['exclude_column_ids']) ? $this->collection['exclude_column_ids'] : '';
+            $page_limit = isset($this->collection['display']['numOfRecordsPerPage']) ? $this->collection['display']['numOfRecordsPerPage'] : '';
 
             $html = '';
 
@@ -33,7 +35,7 @@ if (!class_exists('\Tablesome\Components\Table\View')) {
              *  If you use the ID in any js related method it will cause a problem for multiple instances.
              *  Discussion Refer Link: https://github.com/essekia/tablesome/pull/536#discussion_r657837968
              */
-            $html .= '<div id="tablesome__container" data-table-id="' . $table_id . '" class="tablesome__container tablesome__container--' . $table_id . '  tablesome__container--' . $container_classes . '" data-exclude-column-ids="' . $exclude_column_ids . '" data-page-limit="' . $this->collection['display']['numOfRecordsPerPage'] . '">';
+            $html .= '<div id="tablesome__container" data-table-id="' . esc_attr($table_id) . '" class="tablesome__container tablesome__container--' . esc_attr($table_id) . '  tablesome__container--' . esc_attr($container_classes) . '" data-exclude-column-ids="' . esc_attr($exclude_column_ids) . '" data-page-limit="' . esc_attr($page_limit) . '">';
             $html .= $this->get_skeleton();
             // $html .= $this->get_filter_button_and_search($table_mode);
             // $html .= '<div class="tablesome__table--wrapper">';
@@ -47,6 +49,23 @@ if (!class_exists('\Tablesome\Components\Table\View')) {
             $html .= '</div>';
 
             return $html;
+        }
+
+        /** Run every class token through sanitize_html_class so no token can break the attribute. */
+        protected function sanitize_classes($classes)
+        {
+            $tokens = preg_split('/\s+/', trim((string) $classes));
+            $clean = array();
+            foreach ($tokens as $token) {
+                if ($token === '') {
+                    continue;
+                }
+                $sanitized = sanitize_html_class($token);
+                if ($sanitized !== '') {
+                    $clean[] = $sanitized;
+                }
+            }
+            return implode(' ', $clean);
         }
 
         protected function get_display_classes($collection)
@@ -186,8 +205,8 @@ if (!class_exists('\Tablesome\Components\Table\View')) {
             $html .= '<tr class="tablesome__row">';
             if (isset($columns) && !empty($columns)) {
                 foreach ($columns as $column) {
-                    $html .= '<th class="tablesome__column"  data-column-id="' . $column['id'] . '" data-column-format="' . $column['format'] . '" ' . $this->tabIndex . '>';
-                    $html .= '<span class="tablesome__column__name">' . $column['name'] . '</span>';
+                    $html .= '<th class="tablesome__column"  data-column-id="' . esc_attr($column['id']) . '" data-column-format="' . esc_attr($column['format']) . '" ' . $this->tabIndex . '>';
+                    $html .= '<span class="tablesome__column__name">' . esc_html($column['name']) . '</span>';
                     $html .= '<span class="tablesome__column__indicator"></span>';
                     $html .= '</th>';
                 }
@@ -232,7 +251,7 @@ if (!class_exists('\Tablesome\Components\Table\View')) {
                 $html .= '<tr class="tablesome__row">';
                 if (isset($columns) && !empty($columns)) {
                     foreach ($columns as $column) {
-                        $html .= '<th  data-column-id="' . $column['id'] . '" class="tablesome__column" ' . $this->tabIndex . '>' . $column['name'] . '</th>';
+                        $html .= '<th  data-column-id="' . esc_attr($column['id']) . '" class="tablesome__column" ' . $this->tabIndex . '>' . esc_html($column['name']) . '</th>';
                     }
                 }
 

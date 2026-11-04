@@ -2,9 +2,9 @@
 Donate link: https://pauple.com
 Tags: table, email, contact form 7, wpforms, redirect
 Requires at least: 6.7
-Tested up to: 6.9.4
-Stable tag: 1.2.15
-Requires PHP: 7.0
+Tested up to: 7.1
+Stable tag: 1.2.16
+Requires PHP: 7.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Contributors: essekia, pauple, freemius
@@ -196,6 +196,13 @@ We love to hear from our users and we try to integrate features that our users w
 5. Copy and paste the shortcode on the post.
 
 == Change Log ==
+
+= 1.2.16 =
+* Fix: Improve frontend record saving and deletion reliability.
+* Fix: Improve filtered table views.
+* Fix: Improve table duplication and empty-table actions.
+* Fix: Improve feedback when changes cannot be saved.
+* Fix: Preserve date values when records are saved.
 
 = 1.2.15 =
 Fix: Improve compatibility with page caching while preserving form redirects (#2472).

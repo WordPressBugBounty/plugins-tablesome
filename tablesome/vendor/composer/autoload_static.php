@@ -4,7 +4,7 @@
 
 namespace Composer\Autoload;
 
-class ComposerStaticInit6b699ab373f30cdfefafc4fd4a17605c
+class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
 {
     public static $files = array (
         '8d50dc88e56bace65e1e72f6017983ed' => __DIR__ . '/..' . '/freemius/wordpress-sdk/start.php',
@@ -36,6 +36,9 @@ class ComposerStaticInit6b699ab373f30cdfefafc4fd4a17605c
         'Composer\\InstalledVersions' => __DIR__ . '/..' . '/composer/InstalledVersions.php',
         'FPDF' => __DIR__ . '/../..' . '/includes/lib/fpdf/fpdf.php',
         'PDF_HTML' => __DIR__ . '/../..' . '/includes/lib/fpdf/pdf-html.php',
+        'Pauple\\Pluginator\\Component\\Controller_Interface' => __DIR__ . '/..' . '/pauple/pluginator/src/Component/controller-interface.php',
+        'Pauple\\Pluginator\\Component\\Model_Interface' => __DIR__ . '/..' . '/pauple/pluginator/src/Component/model-interface.php',
+        'Pauple\\Pluginator\\Component\\View_Interface' => __DIR__ . '/..' . '/pauple/pluginator/src/Component/view-interface.php',
         'TTFParser' => __DIR__ . '/../..' . '/includes/lib/fpdf/makefont/ttfparser.php',
         'Tablesome' => __DIR__ . '/../..' . '/includes/plugin.php',
         'Tablesome\\BerlinDB\\Database\\Base' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/base.php',
@@ -234,9 +237,9 @@ class ComposerStaticInit6b699ab373f30cdfefafc4fd4a17605c
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInit6b699ab373f30cdfefafc4fd4a17605c::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInit6b699ab373f30cdfefafc4fd4a17605c::$prefixDirsPsr4;
-            $loader->classMap = ComposerStaticInit6b699ab373f30cdfefafc4fd4a17605c::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInit7a572af70f5725e7aecba9380ba8f547::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInit7a572af70f5725e7aecba9380ba8f547::$prefixDirsPsr4;
+            $loader->classMap = ComposerStaticInit7a572af70f5725e7aecba9380ba8f547::$classMap;
 
         }, null, ClassLoader::class);
     }

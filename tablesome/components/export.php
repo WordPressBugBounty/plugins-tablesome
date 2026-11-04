@@ -69,6 +69,11 @@ if (!class_exists('\Tablesome\Components\Export')) {
             $args['table_meta'] = $table_meta;
             $args['collection'] = [];
 
+            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            $args = $access_controller->scope_private_view_query($args);
+            if (is_wp_error($args)) {
+                return $args;
+            }
             $records = $tablesome_db->get_rows($args);
 
             // $query = $tablesome_db->query($args);
