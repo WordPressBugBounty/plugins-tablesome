@@ -35,21 +35,12 @@ if (!class_exists('\Tablesome\Components\Table\Filter_Table_Model')) {
             $table_id = $this->collection["table_id"];
             $this->collection["table_meta"] = get_tablesome_data($table_id);
             $table_meta = $this->collection["table_meta"];
-            $filter_table_action_meta = $this->collection["filter_table_action_meta"];
             $table_meta_columns = isset($table_meta['columns']) && !empty($table_meta['columns']) ? $table_meta['columns'] : [];
-
-            $filters = isset($filter_table_action_meta['filters']) ? $filter_table_action_meta['filters'] : [];
 
             $table_columns = $this->table_model->get_columns($table_meta_columns, $this->collection);
 
             if (empty($table_columns)) {
                 return $itemsProps;
-            }
-
-            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
-            // Private conditions are validated against the live schema in get_records().
-            if (!$access_controller->get_private_view_filter($table_id) && !empty($filters) && isset($filters[0]) && !empty($filters[0]) && isset($filters[0]["conditions"]) && !empty($filters[0]["conditions"])) {
-                $this->collection["where"] = $this->get_transformed_filters($filters);
             }
 
             return [
@@ -77,9 +68,7 @@ if (!class_exists('\Tablesome\Components\Table\Filter_Table_Model')) {
             $args = $query;
             $args['collection'] = $this->collection;
             $args['table_meta'] = $this->collection['table_meta'];
-            $args['where'] = isset($this->collection['where']) ? $this->collection['where'] : [];
-            $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
-            $args = $access_controller->scope_private_view_query($args);
+            $args = $this->scope_filtered_query($args, $this->collection['filter_table_action_meta'] ?? []);
             if (is_wp_error($args)) {
                 return [];
             }
@@ -88,6 +77,18 @@ if (!class_exists('\Tablesome\Components\Table\Filter_Table_Model')) {
             // error_log(' rows : ' . print_r($rows, true));
 
             return $rows;
+        }
+
+        public function scope_filtered_query(array $args, array $action)
+        {
+            $access = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            $filters = $action['filters'] ?? [];
+            $args['where'] = $args['collection']['where'] ?? [];
+            // The private scope validates every saved condition against the live table schema.
+            if (!$access->get_private_view_filter($args['table_id']) && !empty($filters[0]['conditions'])) {
+                $args['where'] = $this->get_transformed_filters($filters);
+            }
+            return $access->scope_private_view_query($args);
         }
 
         public function get_transformed_filters($given_filters)

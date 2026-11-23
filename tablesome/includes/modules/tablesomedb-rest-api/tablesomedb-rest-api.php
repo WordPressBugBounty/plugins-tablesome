@@ -2,6 +2,8 @@
 
 namespace Tablesome\Includes\Modules\TablesomeDB_Rest_Api;
 
+use Tablesome\Includes\Modules\Datatable\Datatable;
+
 if (!defined('ABSPATH')) {
     exit; // Exit if accessed directly.
 }
@@ -187,6 +189,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 'REQUIRED_RECORD_IDS' => "Required, Tablesome table record IDs",
                 'INVALID_RECORD_IDS' => "Invalid, Tablesome table record IDs",
                 'UNABLE_TO_CREATE' => "Unable to create a post.",
+                'SCHEMA_ENSURE_FAILED' => "Could not prepare the table storage schema.",
             );
 
             $message = isset($messages[$error_code]) ? $messages[$error_code] : 'Something Went Wrong, try later';
@@ -209,6 +212,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 'INVALID_RECORD_IDS' => 400,  // Bad Request - malformed record id
                 'UNABLE_TO_CREATE' => 500,    // Internal Server Error - server-side failure
                 'INVALID_RESPONSE' => 500,    // Internal Server Error - invalid response format
+                'SCHEMA_ENSURE_FAILED' => 500, // Internal Server Error - CREATE/ALTER failed
             );
 
             return isset($status_map[$error_code]) ? $status_map[$error_code] : 400; // Default to 400 for validation errors
@@ -495,6 +499,32 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
         public function save_table($params)
         {
+            $table_id = $params['table_id'];
+            if (!$table_id || (!isset($params['sheet_schema']) && !Datatable::is_sheet_table($table_id))) {
+                return $this->save_table_data($params);
+            }
+
+            $access = new \Tablesome\Components\TablesomeDB\Access_Controller();
+            if (!$access->can_manage_table($table_id)) {
+                return $this->get_rest_error('UNAUTHORIZED');
+            }
+            return $this->datatable->with_published_sheet($table_id, function () use ($params, $table_id) {
+                if (!Datatable::is_sheet_table($table_id) || !$this->matches_sheet_publication($params, $table_id)) {
+                    return Datatable::sheet_changed();
+                }
+                return $this->save_table_data($params);
+            });
+        }
+
+        private function matches_sheet_publication(array $body, $table_id)
+        {
+            $data = \get_tablesome_data($table_id);
+            return ($body['sheet_generation'] ?? null) === ($data['meta']['sheet_generation'] ?? '')
+                && ($body['sheet_schema'] ?? null) === Datatable::sheet_schema((array) ($data['columns'] ?? []));
+        }
+
+        private function save_table_data($params)
+        {
             // Debug logging - only enable with TABLESOME_DEBUG_LARGE_TABLES constant
             if (defined('TABLESOME_DEBUG_LARGE_TABLES') && TABLESOME_DEBUG_LARGE_TABLES === true) {
                 error_log('=== save_table() called ===');
@@ -536,6 +566,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             }
             $params['recordsData']['table_id'] = $params['table_id'];
 
+            $settings = null;
             // Backend / Admin Area only
             if ($should_create_table) {
                 // Creating/importing tables requires admin permission; saving an existing table requires managing it
@@ -562,8 +593,21 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                     return $records_authorization;
                 }
 
+                $can_save_settings = $is_new_table || $this->can_change_table_settings();
+                if ($can_save_settings && !empty($params['columns']) && is_array($params['columns'])) {
+                    $helpers = new \Tablesome\Includes\Helpers();
+                    $pending = $helpers->get_IDed_columns(\get_tablesome_data($params['table_id']), [
+                        'columns' => $params['columns'],
+                        'meta' => ['last_column_id' => $params['last_column_id'] ?? 0],
+                    ]);
+                    $valid_links = $this->validate_record_links($params['recordsData'], $pending['columns']);
+                    if (\is_wp_error($valid_links)) {
+                        return $valid_links;
+                    }
+                }
+
                 // A table owner without edit_others_posts changes only the records of the table.
-                if ($is_new_table || $this->can_change_table_settings()) {
+                if ($can_save_settings) {
                     // Create a WordPress post of tablesome's post_type (if not update)
                     $params = $this->create_cpt_post($params);
                     $params['update_type'] = 'create';
@@ -572,8 +616,8 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                         return $this->send_response($params);
                     }
 
-                    // Set table settings (as post_meta)
-                    $this->datatable->settings->save($params);
+                    // Prepare settings in memory until the schema can support them.
+                    $settings = $params;
                 } else {
                     $params['update_type'] = 'edit';
                 }
@@ -661,7 +705,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
             // CRUD Records (update table records)
             $params['recordsData']['table_id'] = $params['table_id'];
-            $update_result = $this->update_table_records($params['recordsData']);
+            $update_result = $this->update_table_records($params['recordsData'], $settings);
 
             // Handle WP_Error from update_table_records
             if (\is_wp_error($update_result)) {
@@ -781,8 +825,6 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             //     }
             // }
 
-            $table = new \Tablesome\Includes\Core\Table();
-
             $params['table_id'] = $this->datatable->post->save($params['table_id'], $post_data);
 
             // error_log('create_cpt_post table_id: ' . $params['table_id']);
@@ -837,8 +879,6 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
             foreach ($posts as $post) {
                 $meta_data = \get_tablesome_data($post->ID);
-
-                error_log('$meta_data : ' . print_r($meta_data, true));
 
                 $table = $tablesome_db->create_table_instance($post->ID);
                 /** Get records count */
@@ -986,8 +1026,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             //     $error_code = "INVALID_POST";
             //     return new \WP_Error($error_code, $this->get_error_message($error_code));
             // }
-            $table = $this->tablesome_db->create_table_instance($post->ID);
-            $table_drop = $table->drop();
+            $table_drop = $this->tablesome_db->delete_table($post->ID);
 
             $message = 'Table Deleted';
             if (!$table_drop) {
@@ -1067,20 +1106,174 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             return $this->send_response($params);
         }
 
-        public function update_table_records($params)
+        public function api_batch_permission($request)
+        {
+            if (\get_current_user_id() <= 0 || !\wp_verify_nonce($request->get_header('X-WP-Nonce'), 'wp_rest')) {
+                return $this->get_rest_error('UNAUTHORIZED');
+            }
+            return true;
+        }
+
+        public function batch_update_table_records($request)
+        {
+            $body = $request->get_json_params();
+            if (!is_array($body) || !in_array($body['mode'] ?? '', ['editor', 'read-only'], true)) {
+                return new \WP_Error('INVALID_RECORD_BATCH', __('This record batch is invalid.', 'tablesome'), ['status' => 400]);
+            }
+            $params = [
+                'table_id' => (int) $request->get_url_params()['table_id'],
+                'mode' => $body['mode'],
+                'origin_location' => $body['mode'] === 'editor' ? 'backend' : 'frontend',
+            ];
+            if ($params['mode'] === 'editor' && !\current_user_can('edit_post', $params['table_id'])) {
+                return $this->get_rest_error('UNAUTHORIZED');
+            }
+            foreach (['records_updated', 'records_inserted', 'records_deleted'] as $key) {
+                $params[$key] = $body[$key] ?? [];
+                if (!is_array($params[$key]) || array_values($params[$key]) !== $params[$key] || count($params[$key]) > 500) {
+                    return new \WP_Error('INVALID_RECORD_BATCH', __('This record batch is invalid.', 'tablesome'), ['status' => 400]);
+                }
+            }
+            foreach ($params['records_inserted'] as $record) {
+                if (!is_array($record) || (isset($record['content']) && !is_array($record['content']))) {
+                    return new \WP_Error('INVALID_RECORD_BATCH', __('This record batch is invalid.', 'tablesome'), ['status' => 400]);
+                }
+            }
+            $batch_id = $body['batch_id'] ?? '';
+            if (!is_string($batch_id) || !preg_match('/\A([0-9]{10})-[a-f0-9]{32}\z/', $batch_id, $parts)) {
+                return new \WP_Error('INVALID_RECORD_BATCH', __('This record batch is invalid.', 'tablesome'), ['status' => 400]);
+            }
+            $now = time();
+            $oldest = $now - DAY_IN_SECONDS;
+            $created = (int) $parts[1];
+            if ($created < $oldest || $created > $now + 5 * MINUTE_IN_SECONDS) {
+                return new \WP_Error('EXPIRED_RECORD_BATCH', __('This save request has expired. Reload the table to check its status.', 'tablesome'), ['status' => 409]);
+            }
+
+            $save = function ($sheet_changed = false) use ($params, $request, $batch_id, $created, $oldest) {
+                $prepared = $this->prepare_records_request($params, true);
+                if (\is_wp_error($prepared)) {
+                    return $prepared;
+                }
+
+                return $this->apply_window_batch($prepared, $request->get_body(), $batch_id, $created, $oldest, $sheet_changed);
+            };
+            $table_id = $params['table_id'];
+            if (!isset($body['sheet_schema']) && !Datatable::is_sheet_table($table_id)) {
+                return $save();
+            }
+            return $this->datatable->with_published_sheet($table_id, function () use ($table_id, $body, $save) {
+                return $save(!Datatable::is_sheet_table($table_id) || !$this->matches_sheet_publication($body, $table_id));
+            });
+        }
+
+        private function apply_window_batch($params, $body, $batch_id, $created, $oldest, $sheet_changed)
+        {
+            global $wpdb;
+
+            $prefix = 'tablesome_batch_receipt_';
+            $scope = implode(':', [$params['table_id'], \get_current_user_id(), \wp_get_session_token(), $batch_id]);
+            $key = $prefix . $created . '_' . hash('sha256', $scope);
+            $fingerprint = hash('sha256', $body);
+
+            // Use the unique option name to claim the batch atomically. Direct queries keep
+            // claims and receipts out of the WordPress object cache and autoloaded options.
+            $claimed = $wpdb->query($wpdb->prepare(
+                "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+                $key,
+                $fingerprint
+            ));
+            if ($claimed === 0) {
+                $saved = $wpdb->get_var($wpdb->prepare("SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $key));
+                $receipt = is_string($saved) ? json_decode($saved, true) : null;
+                if (is_array($receipt) && hash_equals($receipt['fingerprint'], $fingerprint)) {
+                    return new \WP_REST_Response($receipt['data'], $receipt['status'], ['Cache-Control' => 'private, no-store']);
+                }
+                if (is_string($saved) && !hash_equals($receipt['fingerprint'] ?? $saved, $fingerprint)) {
+                    return new \WP_Error('REUSED_RECORD_BATCH', __('This save request ID is already in use.', 'tablesome'), ['status' => 409]);
+                }
+            }
+            if ($claimed !== 1) {
+                return $this->unconfirmed_window_batch();
+            }
+
+            $wpdb->query($wpdb->prepare(
+                "DELETE FROM {$wpdb->options} WHERE option_name >= %s AND option_name < %s ORDER BY option_name LIMIT 20",
+                $prefix . '0000000000_',
+                $prefix . $oldest . '_'
+            ));
+
+            // A repeated request still receives its earlier receipt after a new publication.
+            $result = $sheet_changed ? Datatable::sheet_changed() : $this->apply_record_changes($params);
+            $response = \is_wp_error($result) ? \rest_convert_error_to_response($result) : \rest_ensure_response($result);
+            $data = $response->get_data();
+            $data['batch_id'] = $batch_id;
+            $receipt = \wp_json_encode(['fingerprint' => $fingerprint, 'data' => $data, 'status' => $response->get_status()]);
+            if ($receipt === false || $wpdb->query($wpdb->prepare(
+                "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+                $receipt,
+                $key,
+                $fingerprint
+            )) !== 1) {
+                return $this->unconfirmed_window_batch();
+            }
+            $response->set_data($data);
+            $response->header('Cache-Control', 'private, no-store');
+            return $response;
+        }
+
+        private function unconfirmed_window_batch()
+        {
+            return new \WP_Error('UNCONFIRMED_RECORD_BATCH', __('The save is still unconfirmed. Retry to check its status.', 'tablesome'), ['status' => 503]);
+        }
+
+        public function update_table_records($params, $settings = null)
         {
             $params = $this->prepare_records_request($params);
             if (\is_wp_error($params)) {
                 return $params;
             }
 
+            return $this->apply_record_changes($params, $settings);
+        }
+
+        private function apply_record_changes($params, $settings = null)
+        {
+            if ($settings !== null) {
+                $params['meta_data'] = $this->datatable->settings->prepare($settings);
+            }
+
             $table = $this->init_table($params);
+            if (\is_wp_error($table)) {
+                return $table;
+            }
             $params['table_name'] = $table->name;
-            $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
-            $params['query'] = $tablesome_db->query(array(
-                'table_id' => $params['table_id'],
-                'table_name' => $params['table_name'],
-            ));
+            $params['finish_schema_save'] = $settings !== null || !empty($params['columns_deleted']);
+
+            if ($settings !== null) {
+                if (!\tablesome_save_prepared_data($params['table_id'], $params['meta_data'])) {
+                    return new \WP_Error(
+                        'TABLE_METADATA_SAVE_FAILED',
+                        __('Could not save the table metadata.', 'tablesome'),
+                        ['status' => 500, 'table_id' => (int) $params['table_id']]
+                    );
+                }
+                if (!$this->datatable->settings->save_triggers($settings)) {
+                    return new \WP_Error(
+                        'TABLE_TRIGGERS_SAVE_FAILED',
+                        __('Could not save the table triggers.', 'tablesome'),
+                        ['status' => 500, 'table_id' => (int) $params['table_id']]
+                    );
+                }
+                $params['meta_data'] = \get_tablesome_data($params['table_id']);
+
+                // Explicit record-only column additions still use run_crud(). A full
+                // save already created any columns represented in its table settings.
+                $prepared_ids = array_column($params['meta_data']['columns'] ?? [], 'id');
+                $params['columns_inserted'] = array_filter((array) ($params['columns_inserted'] ?? []), function ($column) use ($prepared_ids) {
+                    return isset($column['id']) && !in_array($column['id'], $prepared_ids);
+                });
+            }
 
             $response_data = $this->datatable->run_crud($params);
             if (\is_wp_error($response_data)) {
@@ -1103,12 +1296,13 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
          *
          * @return array|\WP_Error The request ready for run_crud(), or an error.
          */
-        private function prepare_records_request($params)
+        private function prepare_records_request($params, $partial_record_updates = false)
         {
             // error_log('update_table_records : ' . print_r($params, true));
             /* Input Validation */
             $params['mode'] = isset($params['mode']) ? $params['mode'] : '';
             $params['table_id'] = isset($params['table_id']) ? $params['table_id'] : 0;
+            $params['partial_record_updates'] = $partial_record_updates;
             $params['meta_data'] = \get_tablesome_data($params['table_id']);
 
             /* Early Return */
@@ -1174,9 +1368,20 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             if (\is_wp_error($valid_record_ids)) {
                 return $valid_record_ids;
             }
+            $valid_links = $this->validate_record_links($params, $params['meta_data']['columns'] ?? []);
+            if (\is_wp_error($valid_links)) {
+                return $valid_links;
+            }
 
-            // init_table() applies columns_deleted, so authorize the whole request first.
+            // Authorize the whole request before any schema or record writes.
             return $this->authorize_record_changes($params, $access_controller);
+        }
+
+        private function validate_record_links(array $params, array $columns)
+        {
+            return (new \Tablesome\Includes\Modules\Myque\Helper())->validate_record_links($columns, [
+                $params['records_updated'] ?? [], $params['records_inserted'] ?? [],
+            ]);
         }
 
         /**
@@ -1204,10 +1409,29 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             // Backend authority may edit every row: run_crud() filters its updates after the column changes.
             $params['records_updated_filtered'] = false;
             $params['skipped_records'] = [];
+            $params['unchanged_record_ids'] = [];
             if (!$is_backend && !empty($params['records_updated'])) {
-                $db_records = $this->datatable->get_db_records($params['table_id']);
-                $changed_records = $this->datatable->get_changed_records($params['table_id'], $params['records_updated'], $db_records, $params['meta_data'], true);
-                $updates = $this->datatable->records->filter_record_updates($params, $changed_records);
+                if ($params['partial_record_updates'] && (!$access_controller->can_update_table($params)
+                    || !$this->can_submit_window_updates($params))) {
+                    return $this->get_rest_error('UNAUTHORIZED');
+                }
+                $db_records = $this->datatable->get_db_records_for_updates($params['table_id'], $params['records_updated']);
+                if (\is_wp_error($db_records)) {
+                    return $db_records;
+                }
+                $submitted = $params['records_updated'];
+                // Compare only editable rows so a receipt cannot reveal the stored value of a skipped row.
+                if ($params['partial_record_updates']) {
+                    $updates = $this->datatable->records->filter_record_updates($params, $submitted, $db_records);
+                    $submitted = $updates['records'];
+                }
+                $changed_records = $this->datatable->get_changed_records($params['table_id'], $submitted, $db_records, $params['meta_data'], true, $params['partial_record_updates']);
+                if ($params['partial_record_updates']) {
+                    $params['unchanged_record_ids'] = $this->datatable->get_unchanged_record_ids($submitted, $changed_records);
+                    $updates['records'] = $changed_records;
+                } else {
+                    $updates = $this->datatable->records->filter_record_updates($params, $changed_records);
+                }
                 // Changed rows from an actor who cannot update this table at all (no frontend editing for them).
                 if ($updates['denied']) {
                     return $this->get_rest_error('UNAUTHORIZED');
@@ -1223,7 +1447,26 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 return $deletable_record_ids;
             }
             $params['records_deleted'] = $deletable_record_ids;
+            $params['already_deleted_record_ids'] = array_values(array_diff(\wp_parse_id_list($record_ids), $deletable_record_ids));
             return $params;
+        }
+
+        /** Check the batch shape and column permissions. Row policy is applied by filter_record_updates(). */
+        private function can_submit_window_updates($params)
+        {
+            $records = $this->datatable->records;
+            $bypass = $records->has_column_bypass($params);
+            $columns = $records->get_editable_columns($params['meta_data'], $bypass);
+            foreach ($params['records_updated'] as $update) {
+                if ((int) ($update['record_id'] ?? 0) <= 0) {
+                    return false;
+                }
+                $fields = $records->get_user_record($params, $update);
+                if (!$bypass && array_diff_key($fields, $records->record->get_editable_cells($fields, $columns))) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /**
@@ -1259,12 +1502,16 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
         public function init_table($params)
         {
-            $requests = array(
-                'columns_deleted' => isset($params['columns_deleted']) ? $params['columns_deleted'] : [],
-            );
-
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
-            $table = $tablesome_db->create_table_instance($params['table_id'], [], $requests);
+            $table_meta = isset($params['meta_data']) && is_array($params['meta_data']) ? $params['meta_data'] : [];
+            $table = $tablesome_db->create_table_instance($params['table_id'], $table_meta, ['defer_drops' => true]);
+            if (!$table->ok) {
+                return new \WP_Error(
+                    'SCHEMA_ENSURE_FAILED',
+                    $this->get_error_message('SCHEMA_ENSURE_FAILED'),
+                    array('status' => 500, 'table_id' => (int) $params['table_id'])
+                );
+            }
             return $table;
         }
 
@@ -1310,15 +1557,10 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             $message = 'Records removed successfully';
 
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
-            $table = $tablesome_db->create_table_instance($post->ID);
+            $tablesome_db->create_table_instance($post->ID);
             $table_meta = \get_tablesome_data($post->ID);
 
-            $query = $tablesome_db->query(array(
-                'table_id' => $post->ID,
-                'table_name' => $table->name,
-            ));
             $args['table_id'] = $post->ID;
-            $args['query'] = $query;
             // This endpoint has already verified backend table-management access.
             $args['mode'] = 'editor';
             $args['origin_location'] = 'backend';

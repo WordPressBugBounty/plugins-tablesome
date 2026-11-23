@@ -2,10 +2,12 @@
 
 namespace Tablesome\Includes\Modules\TablesomeDB;
 
+use Tablesome\Includes\Debug\Large_Table_Diagnostics;
+
 if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
     class TablesomeDB
     {
-        public $table_crud_wp;
+        public $table_catalog;
         public $myque;
         public $access_controller;
         public $wpdb;
@@ -16,7 +18,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
         public function __construct()
         {
             global $wpdb;
-            $this->table_crud_wp = new \Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP();
+            $this->table_catalog = new \Tablesome\Includes\Modules\Myque\TableCatalog();
             $this->myque = new \Tablesome\Includes\Modules\Myque\Myque();
             $this->access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
             $this->wpdb = $wpdb;
@@ -34,107 +36,83 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
             );
             $args = wp_parse_args($args, $default_args); // array or string args merge
 
-            // $myque = new \Tablesome\Includes\Modules\Myque\Myque();
+            $diagnostics = class_exists(Large_Table_Diagnostics::class, false) ? Large_Table_Diagnostics::get_instance() : null;
+            $started = $diagnostics ? microtime(true) : null;
             $records = $this->myque->get_rows($args);
-            // $proxy = new \Tablesome\Includes\Modules\Proxy($this->myque);
-            // $records = $proxy->get_rows($args);
+            if ($diagnostics) {
+                $diagnostics->log_timing('Full table query', $started);
+            }
+            return $this->format_loaded_rows($records, $args, $diagnostics, 'Format full table');
+        }
 
+        public function get_rows_page($args)
+        {
+            $args = wp_parse_args($args, [
+                'orderby' => ['rank_order', 'id'],
+                'order' => 'ASC',
+                'limit' => 25,
+                'offset' => 0,
+                'collection' => [],
+            ]);
+            $diagnostics = class_exists(Large_Table_Diagnostics::class, false) ? Large_Table_Diagnostics::get_instance() : null;
+            $started = $diagnostics ? microtime(true) : null;
+            $page = $this->myque->get_rows_page($args);
+            if ($diagnostics) {
+                $diagnostics->log_timing('Window query and count', $started);
+            }
+            if ($page === null) {
+                return new \WP_Error(
+                    'tablesome_page_unavailable',
+                    __('Could not load this table page.', 'tablesome'),
+                    ['status' => 500]
+                );
+            }
+
+            if ($page['rows'] !== []) {
+                $page['rows'] = $this->format_loaded_rows($page['rows'], $args, $diagnostics, 'Format window');
+            }
+            return $page;
+        }
+
+        private function format_loaded_rows($records, array $args, ?Large_Table_Diagnostics $diagnostics, string $label)
+        {
+            $started = $diagnostics ? microtime(true) : null;
             $rows = $this->get_formatted_rows($records, $args['table_meta'], $args['collection']);
-
+            if ($diagnostics) {
+                $table_id = (int) ($args['table_id'] ?? 0);
+                $diagnostics->log_timing($label . ' for table #' . $table_id . ' (' . count($rows) . ' rows)', $started);
+            }
             return $rows;
         }
 
         /**
-         *  Now, this does not create a table in DB
-         * Table is currrently create from includes/core/table.php
-         * **/
+         * Create the records table of a table if it is missing and bring its columns in line with the
+         * table meta (see Myque::ensure_table()).
+         *
+         * @return TableInstance Handle of the table. name is '' / ok is false for an invalid id;
+         *                       ok is false when CREATE/ALTER failed.
+         */
         public function create_table_instance($table_id, array $table_meta = array(), array $requests = array())
         {
-            $table_name = $this->table_crud_wp->get_table_name($table_id, 0);
+            $table_name = $this->table_catalog->get_table_name($table_id, 0);
+            if (empty($table_name)) {
+                return new TableInstance(0, '', false);
+            }
+
             if (empty($table_meta)) {
                 $table_meta = get_tablesome_data($table_id);
             }
-            /** Get current table meta columns */
-            $table_columns = $this->table_crud_wp->helper->get_table_columns($table_meta);
-
-            /** Table schema */
-            $table_schema = $this->table_crud_wp->schema->get_schema($table_columns);
-
-            $table = new \Tablesome_Table(array(
-                'table_name' => $table_name,
-                'table_schema' => $table_schema,
-            ));
-
-            //TODO Fixes for test-env.
-            if (!$table->exists()) {
-                $table->install();
+            $ensured = $this->myque->ensure_table($table_id, $table_meta, $requests + ['defer_drops' => empty($requests['columns_deleted'])]);
+            if (!$ensured) {
+                return new TableInstance($table_id, $table_name, false);
             }
 
-            // Modify the table structure if we add/remove the columns
-            $table->modify_the_table($table_meta, $table_columns, $requests);
-
-            return $table;
+            return new TableInstance($table_id, $table_name, true);
         }
 
         public function table_exists($table_id)
         {
-            $table_name = $this->table_crud_wp->get_table_name($table_id, 0);
-            $table = new \Tablesome_Table(array(
-                'table_name' => $table_name,
-            ));
-            return $table->exists() ? true : false;
-        }
-
-        public function get_table_schema_columns($table_id)
-        {
-            /** Get the current table meta columns by table-ID*/
-            $table_columns = $this->table_crud_wp->get_table_columns_from_db($table_id);
-
-            /**
-             * Generate the table schema
-             * Using that schema collection for querying the tablesome table records from DB by using the berlinDB
-             */
-            $table_schema_generator = new \Tablesome\Includes\Modules\TablesomeDB\Schema_Generator($table_columns);
-            $columns = $table_schema_generator->get_columns();
-            // $schema = new \Tablesome_Table_Schema($columns);
-            return $columns;
-        }
-
-        public function query($args)
-        {
-            $table_id = isset($args['table_id']) ? $args['table_id'] : '';
-            $table_name = isset($args['table_name']) ? $args['table_name'] : '';
-
-            if (empty($table_id) || empty($table_name)) {return;}
-            $schema_columns = $this->get_table_schema_columns($table_id);
-
-            if (empty($schema_columns)) {return;}
-            $args['schema_columns'] = $schema_columns;
-
-            $query = new \Tablesome_Table_Query($args);
-            return $query;
-        }
-
-        public function duplicate_columns($args = array(), $response_data = array())
-        {
-            $args1 = array(
-                'table_id' => $args['table_id'],
-                'table_name' => $args['table_name'],
-                'duplicated_columns' => [
-                    array(
-                        'source_column' => 'column_12',
-                        'target_column' => 'column_12_2',
-                    ),
-                ],
-            );
-
-            $proxy = new \Tablesome\Includes\Modules\Proxy($this->myque);
-            $response_data = $proxy->duplicate_column($args1, $response_data);
-
-            // $response_updated = $this->myque->duplicate_column($args1, $response_data);
-            // error_log('$response_data : ' . print_r($response_data, true));
-
-            return $response_data;
+            return $this->table_catalog->table_exists($table_id);
         }
 
         public function check_permission_for_record($permission, $record, $columns_meta)
@@ -190,41 +168,24 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
             return $condition;
         }
 
-        // update
-
-        // bulk-inserts
-
-        // bulk-updates
-
-        // delete table
-
-        public function delete_table($table)
+        public function delete_table($table_id)
         {
-            $result = $table->drop();
-            return $result;
+            return $this->myque->delete_table($table_id);
         }
 
         /**
-         * Duplicate the table
+         * Duplicate the records table of a table.
          *
-         * @param [array] $table -> Source table instance
-         * @param [integer] $duplicate_table_id
-         * @return void
+         * @param integer|TableInstance $table Source table id (or its instance)
+         * @param integer $duplicate_table_id
+         * @return bool
          */
         public function duplicate_table($table, $duplicate_table_id)
         {
-            if (empty($duplicate_table_id)) {return;}
-            $duplicate_table_name = $this->table_crud_wp->get_table_name($duplicate_table_id);
-            if (empty($duplicate_table_name)) {return;}
-            $table_cloned = $table->_clone($duplicate_table_name);
-            if (!$table_cloned) {return;}
-            // BerlinDB count() casts failed queries to zero. Check the error before accepting an empty source.
-            $source_records_count = $table->count();
-            if ($this->wpdb->last_error !== '') {return false;}
-            // copy() reports an INSERT ... SELECT of zero rows as a failure; a confirmed empty source is copied.
-            if ($source_records_count === 0) {return true;}
-            $table_records_copied = $table->copy($duplicate_table_name);
-            return $table_records_copied;
+            $source_table_id = $table instanceof TableInstance ? $table->table_id : $table;
+            if (empty($duplicate_table_id)) {return false;}
+
+            return $this->myque->duplicate_table_storage($source_table_id, $duplicate_table_id);
         }
 
         public function get_formatted_rows($records, $table_meta, array $collection = array())
@@ -266,7 +227,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
                 
                 $process_row = array(
                     'record_id' => $record->id,
-                    'rank_order' => $record->rank_order,
+                    'rank_order' => $record->tablesome_window_rank ?? $record->rank_order,
                     'content' => $formatted_content,
                     'created_at' => $record->created_at,
                     'updated_at' => $record->updated_at,
@@ -328,13 +289,16 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
                 $cell_content = isset($record->$db_column_name) ? $record->$db_column_name : '';
                 $cell_meta_content = isset($record->$db_meta_column_name) ? $record->$db_meta_column_name : '';
 
-                // Sanitize cell content once and reuse for both html and value (50% reduction in tablesome_wp_kses calls)
-                $sanitized_cell_content = tablesome_wp_kses($cell_content);
+                $literal_value = self::uses_literal_cell_value($column_format);
+                $link_value = in_array($column_format, ['url', 'button'], true);
+                $value = $literal_value
+                    ? (is_scalar($cell_content) ? (string) $cell_content : '')
+                    : ($link_value ? (is_string($cell_content) ? $cell_content : '') : $this->sanitize_cell_content($cell_content, $column_format));
 
                 $cell = [
                     'type' => esc_textarea($column_format),
-                    'html' => $sanitized_cell_content,
-                    'value' => $sanitized_cell_content,
+                    'html' => ($literal_value || $link_value) ? esc_html($value) : $value,
+                    'value' => $value,
                     'column_id' => intval($column_id),
                 ];
 
@@ -351,27 +315,9 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
                         $meta_content = json_decode(stripslashes($cell_meta_content), true);
                     }
 
-                    // Only sanitize HTML fields if they exist (link, linkText, html, value)
-                    if (!empty($meta_content) && is_array($meta_content)) {
-                        if (isset($meta_content['html'])) {
-                            $meta_content['html'] = tablesome_wp_kses($meta_content['html']);
-                        }
-                        if (isset($meta_content['linkText'])) {
-                            $meta_content['linkText'] = sanitize_text_field($meta_content['linkText']);
-                        }
-                        if (isset($meta_content['link'])) {
-                            $meta_content['link'] = esc_url($meta_content['link']);
-                        }
-                        if (isset($meta_content['value'])) {
-                            if ($column_format === 'url' || $column_format === 'button') {
-                                $meta_content['value'] = esc_url($meta_content['value']);
-                            } else {
-                                $meta_content['value'] = sanitize_text_field($meta_content['value']);
-                            }
-                        }
+                    if (is_array($meta_content)) {
+                        $cell = array_merge($cell, self::sanitize_cell_meta_for_display($meta_content, $column_format));
                     }
-
-                    $cell = !empty($meta_content) ? array_merge($cell, $meta_content) : $cell;
                 }
 
                 $cell['column_format'] = $column_format;
@@ -381,6 +327,84 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
                 $row_content[$column_id] = $cell;
             }
             return $row_content;
+        }
+
+        public static function uses_literal_cell_value($format)
+        {
+            return in_array($format, ['text', 'select', 'dropdown', 'number', 'email'], true);
+        }
+
+        public static function sanitize_cell_meta_for_display(array $meta, $format)
+        {
+            if (in_array($format, ['url', 'button'], true)) {
+                $link_meta = [];
+                foreach (['value', 'linkText'] as $key) {
+                    if (isset($meta[$key]) && is_string($meta[$key]) && $meta[$key] !== '') {
+                        $link_meta[$key] = $meta[$key];
+                    }
+                }
+                return $link_meta;
+            }
+            $sanitize = [
+                'html' => 'tablesome_wp_kses',
+                'linkText' => 'sanitize_text_field',
+                'link' => 'esc_url',
+                'value' => 'sanitize_text_field',
+            ];
+            foreach ($sanitize as $key => $callback) {
+                if (isset($meta[$key]) && is_string($meta[$key])) {
+                    $meta[$key] = $callback($meta[$key]);
+                } else {
+                    unset($meta[$key]);
+                }
+            }
+            return $meta;
+        }
+
+        private function sanitize_cell_content($content, $format)
+        {
+            static $plain_formats = [
+                'textarea' => true,
+                'date' => true,
+                'datetime' => true,
+                'file' => true,
+                'checkbox' => true,
+            ];
+
+            // Keep the existing value and HTML representation when KSES would leave it unchanged.
+            // Legacy markup, entities, and WordPress content filters still use KSES.
+            if (isset($plain_formats[$format]) && is_string($content)
+                && preg_match('/[<>&\x00-\x08\x0B\x0C\x0E-\x1F]/', $content) === 0
+                && $this->kses_preserves_plain_text()) {
+                return $content;
+            }
+
+            return tablesome_wp_kses($content);
+        }
+
+        private function kses_preserves_plain_text()
+        {
+            global $wp_filter;
+
+            if (has_filter('all') || has_filter('block_parser_class')) {
+                return false;
+            }
+
+            if (!isset($wp_filter['pre_kses'])) {
+                return true;
+            }
+
+            // The two core callbacks process angle brackets and block markup only.
+            // Give any third-party pre_kses callbacks the original KSES pipeline.
+            foreach ($wp_filter['pre_kses']->callbacks as $callbacks) {
+                foreach ($callbacks as $callback) {
+                    if (!in_array($callback['function'], ['wp_pre_kses_less_than', 'wp_pre_kses_block_attributes'], true)) {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
         }
 
         public function extract_link_content($column_format, $cell_content)
@@ -429,8 +453,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
             }
             $records_count = 0;
             foreach ($tables as $table) {
-                $db_table = $this->create_table_instance($table->ID, []);
-                $records_count = intval($records_count) + intval($db_table->count());
+                $records_count = intval($records_count) + intval($this->myque->get_row_count($table->ID));
             }
             return $records_count;
         }
@@ -446,7 +469,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\TablesomeDB')) {
             }
 
             global $wpdb;
-            $table_name = $this->table_crud_wp->get_table_name($table_id, 1);
+            $table_name = $this->table_catalog->get_table_name($table_id, 1);
             if (empty($table_name)) {
                 return $min_rank_order;
             }

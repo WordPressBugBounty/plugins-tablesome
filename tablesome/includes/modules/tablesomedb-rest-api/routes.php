@@ -21,6 +21,26 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Routes')) {
             $workflow_api = new \Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Workflow_Rest_Api();
             $gsheet_api = new \Tablesome\Includes\Modules\TablesomeDB_Rest_Api\GSheet_Rest_Api();
             $hubspot = new \Tablesome\Workflow_Library\External_Apis\Hubspot();
+            $shortcode_window = new \Tablesome\Components\Table\Shortcode_Window();
+            $window_args = [
+                'page' => ['type' => 'integer', 'minimum' => 0, 'default' => 0],
+                'page_size' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200],
+                'search' => ['type' => 'string', 'maxLength' => 256],
+                'sort' => ['type' => 'string', 'maxLength' => 32],
+                'order' => ['type' => 'string', 'enum' => ['asc', 'desc', 'none']],
+                'filters' => ['type' => 'string', 'maxLength' => 8192],
+            ];
+            $has_view = static function ($request) {
+                return array_key_exists('view', $request->get_query_params());
+            };
+            $parse_view_arg = static function ($value, $request, $name) use ($has_view) {
+                return $has_view($request) ? \rest_parse_request_arg($value, $request, $name) : $value;
+            };
+            $records_view_args = array_map(static function ($schema) use ($parse_view_arg) {
+                unset($schema['default']);
+                $schema['sanitize_callback'] = $parse_view_arg;
+                return $schema;
+            }, ['view' => ['type' => 'string', 'maxLength' => 4096]] + $window_args);
             return array(
 
                 /** Import Records */
@@ -95,19 +115,42 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Routes')) {
                     ),
                 ),
 
-                /** Get Records From table */
+                array(
+                    'url' => '/tables/(?P<table_id>\d+)/editor-page',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::READABLE,
+                        'callback' => [$shortcode_window, 'get_editor_page'],
+                        'permission_callback' => [$shortcode_window, 'editor_permissions'],
+                        'args' => $window_args,
+                    ),
+                ),
+
+                /** Published shortcode views use a signed query token. Other reads keep the administrator API. */
                 array(
                     'url' => '/tables/(?P<table_id>\d+)/records',
                     'args' => array(
                         'methods' => \WP_REST_Server::READABLE,
-                        'callback' => array($tablesome_db, 'get_table_records'),
-                        'permission_callback' => array($tablesome_db, 'api_table_read_permission'),
+                        'callback' => static function ($request) use ($has_view, $shortcode_window, $tablesome_db) {
+                            return $has_view($request) ? $shortcode_window->get_page($request) : $tablesome_db->get_table_records($request);
+                        },
+                        'permission_callback' => static function ($request) use ($has_view, $shortcode_window, $tablesome_db) {
+                            return $has_view($request) ? $shortcode_window->permissions($request) : $tablesome_db->api_table_read_permission();
+                        },
                         'args' => array(
                             'table_id' => array(
                                 'required' => true,
                                 'type' => 'number',
                             ),
-                        ),
+                        ) + $records_view_args,
+                    ),
+                ),
+
+                array(
+                    'url' => '/tables/(?P<table_id>\d+)/batch-update',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => [$tablesome_db, 'batch_update_table_records'],
+                        'permission_callback' => [$tablesome_db, 'api_batch_permission'],
                     ),
                 ),
 

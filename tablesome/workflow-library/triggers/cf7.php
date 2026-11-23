@@ -201,6 +201,8 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Cf7')) {
         {
             //  error_log('cf7 posted_data : ' . print_r($posted_data, true));
 
+            $posted_data = $this->get_declared_posted_data($posted_data, $fields_types);
+
             $data = array();
             foreach ($posted_data as $key => $value) {
                 $field_type = isset($fields_types[$key]) ? $fields_types[$key] : '';
@@ -251,6 +253,30 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Cf7')) {
             // error_log('cf7 final_data : ' . print_r($data, true));
 
             return $data;
+        }
+
+        /**
+         * Keep only the posted keys that the form declares as form tags.
+         *
+         * CF7's get_posted_data() also keeps request keys that no form tag declares
+         * (any name not starting with "_"). Those come from the visitor, so they must
+         * not become workflow data: with auto-detect, Add Row would create a column
+         * for each one.
+         *
+         * @param array $posted_data  CF7 posted data (after upload handling).
+         * @param array $fields_types Form tag name => basetype, from scan_form_tags().
+         * @return array
+         */
+        public function get_declared_posted_data($posted_data, $fields_types)
+        {
+            if (!is_array($posted_data)) {
+                return array();
+            }
+
+            $declared = is_array($fields_types) ? $fields_types : array();
+            unset($declared['']);
+
+            return array_intersect_key($posted_data, $declared);
         }
 
         public function get_formatted_options($field_object)

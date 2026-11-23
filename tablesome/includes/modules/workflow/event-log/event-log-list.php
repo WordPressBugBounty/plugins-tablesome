@@ -100,14 +100,12 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Event_Log\Event_Log_List
                 $offset = ($this->current_page - 1) * $this->per_page;
             }
 
-            $query = new \Tablesome_Event_Log_Table_Query(array(
+            $items = Event_Log::get_instance()->get_db_table_instance()->get_items(array(
                 'number' => $this->per_page,
                 'orderby' => array($this->orderby),
                 'order' => $this->order,
                 'offset' => $offset,
             ));
-
-            $items = isset($query->items) ? $query->items : [];
             $data = [];
 
             foreach ($items as $item) {

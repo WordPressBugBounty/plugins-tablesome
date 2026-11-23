@@ -174,6 +174,14 @@ if (!class_exists('\Tablesome\Includes\Modules\OAuth_Health_Monitor')) {
             if ($status['is_token_expired'] && $status['has_refresh_token']) {
                 $status['can_refresh'] = true;
                 $refresh_result = $this->attempt_token_refresh($integration);
+
+                // Refresh backoff (#2603): no attempt was made, so this is not
+                // a new failure. Keep the previous attempt time, error count,
+                // last error and action_required (the verdict of the last real
+                // check, so the admin notice does not flap between backoffs).
+                if (!empty($refresh_result['skipped'])) {
+                    return $this->backoff_status($integration, $status, $refresh_result['backoff_remaining']);
+                }
                 
                 $status['last_refresh_attempt'] = current_time('mysql', 1);
                 
@@ -210,6 +218,60 @@ if (!class_exists('\Tablesome\Includes\Modules\OAuth_Health_Monitor')) {
         }
         
         /**
+         * Health status while a refresh backoff is active.
+         *
+         * @param string $integration Integration name
+         * @param array $status Status built so far
+         * @param int $backoff_remaining Seconds until the next refresh attempt
+         * @return array Health status
+         */
+        private function backoff_status($integration, $status, $backoff_remaining)
+        {
+            $stored = get_option(self::OPTION_NAME, array());
+            $previous = is_array($stored) && isset($stored[$integration]) && is_array($stored[$integration]) ? $stored[$integration] : array();
+            $error_counts = get_option('tablesome_oauth_error_counts', array());
+
+            $last_error = isset($previous['last_error']) ? $previous['last_error'] : null;
+            if (empty($last_error)) {
+                $last_error = $this->recorded_refresh_error($integration);
+            }
+
+            $status['is_healthy'] = false;
+            $status['last_refresh_attempt'] = isset($previous['last_refresh_attempt']) ? $previous['last_refresh_attempt'] : null;
+            $status['last_refresh_success'] = isset($previous['last_refresh_success']) ? $previous['last_refresh_success'] : null;
+            $status['last_error'] = $last_error;
+            $status['error_count'] = isset($error_counts[$integration]) ? (int) $error_counts[$integration] : 0;
+            $status['action_required'] = !empty($previous['action_required']);
+            $status['backoff_remaining'] = (int) $backoff_remaining;
+            $status['status_message'] = sprintf(
+                __('%1$s token refresh failed recently. Retrying automatically in about %2$d minute(s).', 'tablesome'),
+                ucfirst($integration),
+                (int) ceil($backoff_remaining / 60)
+            );
+
+            return $status;
+        }
+
+        /**
+         * Short text of the error recorded by the last failed workflow refresh.
+         *
+         * @param string $integration Integration name
+         * @return string|null
+         */
+        private function recorded_refresh_error($integration)
+        {
+            $errors = get_option('tablesome_oauth_errors', array());
+            if (!is_array($errors) || empty($errors[$integration]['details']) || !is_array($errors[$integration]['details'])) {
+                return null;
+            }
+            $parts = array();
+            foreach ($errors[$integration]['details'] as $key => $value) {
+                $parts[] = $key . ': ' . (is_scalar($value) ? (string) $value : wp_json_encode($value));
+            }
+            return implode(', ', $parts);
+        }
+
+        /**
          * Attempt to refresh OAuth token
          * 
          * @param string $integration Integration name
@@ -220,14 +282,35 @@ if (!class_exists('\Tablesome\Includes\Modules\OAuth_Health_Monitor')) {
             $api_credentials_handler = new API_Credentials_Handler();
             $api_credentials = $api_credentials_handler->get_api_credentials($integration);
             
-            $connector_domain = tablesome_get_connector_domain($integration);
-            $endpoint = $connector_domain . "/wp-json/tablesome-connector/v1/oauth/exchange-token?integration=$integration";
-            
-            $response = wp_remote_post($endpoint, array(
-                'method' => 'GET',
-                'body' => $api_credentials,
-                'timeout' => 30,
-            ));
+            // Respect the refresh backoff (#2603); do not reset or extend it.
+            $backoff = tablesome_oauth_refresh_backoff_remaining($integration);
+            if ($backoff > 0) {
+                return array(
+                    'success' => false,
+                    'skipped' => true,
+                    'backoff_remaining' => $backoff,
+                    'error' => null,
+                );
+            }
+
+            $refresh_token = isset($api_credentials['refresh_token']) ? $api_credentials['refresh_token'] : '';
+            $response = tablesome_connector_exchange_token($integration, $refresh_token);
+            $result = $this->evaluate_refresh_response($integration, $response);
+            if (!$result['success']) {
+                tablesome_record_oauth_refresh_failure($integration);
+            }
+            return $result;
+        }
+
+        /**
+         * Check a refresh reply and store the new credentials on success.
+         *
+         * @param string $integration Integration name
+         * @param array|\WP_Error $response wp_remote_* response
+         * @return array Result with 'success' and 'error' keys
+         */
+        private function evaluate_refresh_response($integration, $response)
+        {
             
             // Check for WP errors
             if (is_wp_error($response)) {
@@ -275,7 +358,7 @@ if (!class_exists('\Tablesome\Includes\Modules\OAuth_Health_Monitor')) {
             }
             
             // Save the new credentials
-            $api_credentials_handler->set_api_credentials($integration, $new_credentials);
+            tablesome_store_refreshed_api_credentials($integration, $new_credentials);
             
             // Reset error count on success
             $this->reset_error_count($integration);

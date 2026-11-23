@@ -6,13 +6,11 @@ if (!class_exists('\Tablesome\Components\Import\Controller')) {
     class Controller
     {
         public $view;
-        public $table;
         public $model;
 
         public function __construct()
         {
             $this->view = new \Tablesome\Components\Import\View();
-            $this->table = new \Tablesome\Includes\Core\Table();
 
         }
 
@@ -20,12 +18,6 @@ if (!class_exists('\Tablesome\Components\Import\Controller')) {
         {
             $html = $this->view->get_import_page_content();
 
-            // $rows = $this->table->get_rows(262);
-            // $row = $this->table->get_row(262,267520);
-            // error_log('[$row] : ' . print_r($row, true));
-            // $content = ['OLd','old','old','old'];
-            // $update = $this->table->update_row(262,267520,$content);
-            // $delete = $this->table->delete_row(262,267520);
             $allowed_html = tablesome_allowed_html();
             $allowed_form_attrs = tablesome_form_attrs();
             $allowed_html['form'] = $allowed_form_attrs;

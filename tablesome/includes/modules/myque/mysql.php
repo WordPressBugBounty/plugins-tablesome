@@ -11,12 +11,14 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
 
         public $wpdb;
         public $schema;
+        public $table_catalog;
 
         public function __construct()
         {
             global $wpdb;
             $this->wpdb = $wpdb;
-            $this->schema = new \Tablesome\Includes\Lib\Table_Crud_WP\Schema();
+            $this->schema = new \Tablesome\Includes\Modules\Myque\Schema();
+            $this->table_catalog = new \Tablesome\Includes\Modules\Myque\TableCatalog();
         }
 
         /**
@@ -360,9 +362,6 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
         }
         public function get_rows($args)
         {
-            // error_log(' Mysql $args : ' . print_r($args, true));
-            global $wpdb;
-
             $table_name = isset($args['table_name'])
                 ? $this->normalize_tablesome_table_name($args['table_name'])
                 : false;
@@ -372,24 +371,392 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
 
             $args['table_name'] = $table_name;
 
-            $query = "SELECT * FROM $table_name";
-            if (isset($args['where'])) {
-                $query .= $this->convert_conditions_to_sql_string($args['where'], $table_name);
+            $query = 'SELECT *' . $this->get_rows_source($table_name, $args) . $this->orderby($args);
+            $limit = max(1, intval($args['limit']));
+            if (isset($args['offset'])) {
+                $query .= $this->wpdb->prepare(' LIMIT %d OFFSET %d', $limit, max(0, intval($args['offset'])));
+            } else {
+                $query .= $this->wpdb->prepare(' LIMIT %d', $limit);
             }
 
-            $query .= $this->orderby($args);
-            $query .= " LIMIT " . max(1, intval($args['limit']));
-
-            $result = $wpdb->get_results($query);
-
-            // error_log('Mysql->get_rows $query: ' . $query);
-            // error_log('Mysql->get_rows $result count: ' . count($result));
-            // error_log('Mysql->get_rows $result : ' . print_r($result, true));
-
-            return $result;
+            return $this->wpdb->get_results($query);
         }
 
-        public function orderby($args)
+        /** Read one page and count the records in the same filtered view. */
+        public function get_rows_page($args)
+        {
+            $table_name = $this->normalize_tablesome_table_name($args['table_name'] ?? '');
+            if ($table_name === false) {
+                return null;
+            }
+
+            $args['table_name'] = $table_name;
+            $args['orderby'][] = 'id';
+            $args['orderby'] = array_unique($args['orderby']);
+
+            $source = $this->get_rows_source($table_name, $args);
+            $order_by = $this->orderby($args, true);
+            $export = isset($args['export_rows']);
+            $limit = $export ? (int) $args['export_rows'] : max(1, (int) $args['limit']);
+            $offset = $export ? 0 : max(0, (int) $args['offset']);
+            $include_neighbors = !empty($args['rank_neighbors']);
+            $before = $include_neighbors && $offset > 0 ? 1 : 0;
+            $lookahead = $include_neighbors ? 1 : 0;
+            $window = $this->wpdb->prepare(' LIMIT %d OFFSET %d', $limit + $before + $lookahead, $offset - $before);
+            $rank = !empty($args['editor_window']) && in_array('rank_order', $args['orderby'], true);
+            $projection = $rank ? ', ' . $this->window_rank_expression($table_name) . ' AS tablesome_window_rank' : '';
+            $rows = $this->wpdb->get_results('SELECT *' . $projection . $source . $order_by . $window);
+            if (!is_array($rows) || $this->wpdb->last_error !== '') {
+                return null;
+            }
+
+            // An export is one ordered SELECT. A second count could see a later set of rows.
+            if ($export) {
+                return ['rows' => $rows, 'total' => count($rows), 'export_snapshot' => true];
+            }
+            $page = ['rows' => $rows];
+            $unfiltered_source = " FROM $table_name";
+            if (!empty($args['editor_window']) && $source !== $unfiltered_source) {
+                $table_total = $this->wpdb->get_var($this->wpdb->prepare("SELECT COUNT(%d)", 1) . $unfiltered_source);
+                if ($table_total === null || $this->wpdb->last_error !== '') {
+                    return null;
+                }
+                $page['table_total'] = (int) $table_total;
+            }
+            if ($include_neighbors) {
+                $page['rank_neighbors'] = [
+                    'before' => $before && isset($rows[0]) ? (string) ($rows[0]->tablesome_window_rank ?? $rows[0]->rank_order ?? '') : null,
+                    'after' => isset($rows[$before + $limit]) ? (string) ($rows[$before + $limit]->tablesome_window_rank ?? $rows[$before + $limit]->rank_order ?? '') : null,
+                ];
+                $page['rows'] = array_slice($rows, $before, $limit);
+            }
+            if (!empty($args['calculation_ids'])) {
+                $summary = $this->get_window_calculations($args, $source, $order_by, $page['rows'], $offset);
+                if ($summary === null) {
+                    return null;
+                }
+                return $this->with_editor_total($page + $summary, $args);
+            }
+
+            $total = $this->wpdb->get_var($this->wpdb->prepare('SELECT COUNT(%d)', 1) . $source);
+            if ($total === null || $this->wpdb->last_error !== '') {
+                return null;
+            }
+            $page['total'] = (int) $total;
+            return $this->with_editor_total($page, $args);
+        }
+
+        private function with_editor_total(array $page, array $args)
+        {
+            if (!empty($args['editor_window'])) {
+                $page['table_total'] = $page['table_total'] ?? $page['total'];
+            }
+            return $page;
+        }
+
+        private function get_window_calculations($args, $source, $order_by, array $rows, $offset)
+        {
+            $visible_ids = array_map('intval', array_column($rows, 'id'));
+            $outside_page = '1 = 1';
+            if ($visible_ids !== []) {
+                $placeholders = implode(',', array_fill(0, count($visible_ids), '%d'));
+                $outside_page = $this->wpdb->prepare("id NOT IN ($placeholders)", $visible_ids);
+            }
+
+            $fields = array_column($this->get_table_columns($args['table_name']), 'Field');
+            $aggregates = [$this->wpdb->prepare('COUNT(%d) AS total', 1)];
+            $column_ids = [];
+            foreach (array_unique(array_map('intval', $args['calculation_ids'])) as $id) {
+                if ($id <= 0 || !in_array('column_' . $id, $fields, true)) {
+                    continue;
+                }
+                $column_ids[] = $id;
+                $value = "CASE WHEN $outside_page THEN NULLIF((`column_$id` + 0e0), 0) END";
+                $aggregates[] = "SUM($value) AS sum_$id";
+                $aggregates[] = "COUNT($value) AS nonzero_$id";
+                $aggregates[] = "MIN($value) AS min_$id";
+                $aggregates[] = "MAX($value) AS max_$id";
+            }
+
+            $result = $this->wpdb->get_row('SELECT ' . implode(', ', $aggregates) . $source, ARRAY_A);
+            if (!is_array($result) || $this->wpdb->last_error !== '') {
+                return null;
+            }
+
+            $total = (int) $result['total'];
+            $outside_count = max(0, $total - count($rows));
+            $first_outside = [];
+            if ($outside_count > 0 && $column_ids !== []) {
+                $projection = array_map(static function ($id) { return "(`column_$id` + 0e0) AS first_$id"; }, $column_ids);
+                $first_window = $this->wpdb->prepare(' LIMIT %d OFFSET %d', 1, $offset === 0 ? count($rows) : 0);
+                $first = $this->wpdb->get_row('SELECT ' . implode(', ', $projection) . $source . $order_by . $first_window, ARRAY_A);
+                if (!is_array($first) || $this->wpdb->last_error !== '') {
+                    return null;
+                }
+                foreach ($column_ids as $id) {
+                    $first_outside[$id] = (float) $first['first_' . $id];
+                }
+            }
+
+            $columns = [];
+            foreach ($column_ids as $id) {
+                $columns[$id] = [
+                    'sum' => (float) $result['sum_' . $id],
+                    'nonzero' => (int) $result['nonzero_' . $id],
+                    'min' => isset($result['min_' . $id]) ? (float) $result['min_' . $id] : null,
+                    'max' => isset($result['max_' . $id]) ? (float) $result['max_' . $id] : null,
+                ];
+            }
+            return [
+                'total' => $total,
+                'calculations' => ['outside_count' => $outside_count, 'first_outside' => $first_outside, 'columns' => $columns],
+            ];
+        }
+
+        private function get_rows_source($table_name, $args)
+        {
+            $where = $this->convert_conditions_to_sql_string($args['where'] ?? null, $table_name);
+            if (!isset($args['view_search']) && empty($args['view_filters'])) {
+                return " FROM $table_name" . $where;
+            }
+
+            $fields = array_column($this->get_table_columns($table_name), 'Field');
+            $predicates = [];
+            if (isset($args['view_search'])) {
+                $search = $args['view_search'];
+                $pattern = '%' . $this->wpdb->esc_like($search['text']) . '%';
+                $matches = [];
+                foreach (array_intersect($search['columns'], $fields) as $column) {
+                    if (preg_match('/^column_[0-9]+$/D', $column) === 1) {
+                        $expressions = ["`$column`"];
+                        if (in_array($column, $search['link_columns'] ?? [], true)) {
+                            $expressions = $this->window_link_expressions($column, $fields);
+                        }
+                        foreach ($expressions as $expression) {
+                            $matches[] = $this->wpdb->prepare("LOWER($expression) LIKE LOWER(%s)", $pattern);
+                        }
+                    }
+                }
+                $predicates[] = $matches ? '(' . implode(' OR ', $matches) . ')' : '0 = 1';
+            }
+            foreach ($args['view_filters'] ?? [] as $filter) {
+                $predicates[] = $this->get_window_filter_sql($filter, $fields);
+            }
+            $where .= ($where === '' ? ' WHERE ' : ' AND ') . implode(' AND ', $predicates);
+            return " FROM $table_name" . $where;
+        }
+
+        private function get_window_filter_sql($filter, $fields)
+        {
+            $field = $filter['column'];
+            if (preg_match('/^column_[0-9]+$/D', $field) !== 1 || !in_array($field, $fields, true)) {
+                return '0 = 1';
+            }
+            $column = "`$field`";
+            $operator = $filter['operator'];
+            $format = $filter['format'];
+            $value = $filter['value'];
+            if ($operator === 'empty' || $operator === 'not_empty') {
+                $comparison = $operator === 'empty' ? '=' : '<>';
+                return "COALESCE($column, '') $comparison ''";
+            }
+            if ($format === 'number' || $format === 'date') {
+                if (!in_array($operator, ['=', '!=', '<', '>', '<=', '>='], true)) {
+                    return '0 = 1';
+                }
+                return $format === 'date'
+                    ? $this->get_window_date_sql($column, $operator, $filter)
+                    : $this->get_window_number_sql($column, $operator, $value);
+            }
+
+            $expressions = ["COALESCE($column, '')"];
+            if (in_array($format, ['url', 'button'], true)) {
+                $expressions = $this->window_link_expressions($field, $fields);
+            } elseif ($format === 'textarea' && $this->supports_regexp_replace()) {
+                $expressions = ["REGEXP_REPLACE(COALESCE($column, ''), '<[^>]+>', '')"];
+            }
+
+            $matches = [];
+            foreach ($expressions as $expression) {
+                $matches[] = $this->get_window_text_sql($expression, $operator, $value);
+            }
+            return '(' . implode(' OR ', $matches) . ')';
+        }
+
+        private function window_link_expressions($field, array $fields)
+        {
+            $stored = "COALESCE(`$field`, '')";
+            if (!in_array($field . '_meta', $fields, true)) {
+                return [$stored, "''"];
+            }
+
+            $meta = "`{$field}_meta`";
+            $json = "CASE WHEN JSON_VALID($meta) THEN $meta ELSE '{}' END";
+            $string_field = static function ($key) use ($json) {
+                $value = "JSON_EXTRACT(($json), '$.$key')";
+                return "CASE WHEN JSON_TYPE($value) = 'STRING' THEN NULLIF(JSON_UNQUOTE($value), '') END";
+            };
+            $url = $string_field('value');
+            $label = $string_field('linkText');
+            return ["COALESCE($url, $stored)", "COALESCE($label, '')"];
+        }
+
+        private function get_window_number_sql($column, $operator, $value)
+        {
+            $value = trim($value);
+            if (!is_numeric($value)) {
+                return '0 = 1';
+            }
+            $number = $this->window_decimal_expression($column);
+            return $this->wpdb->prepare("$number $operator CAST(%s AS DECIMAL(65, 12))", $value);
+        }
+
+        private function window_decimal_expression($column)
+        {
+            $trimmed = "TRIM($column)";
+            return $this->wpdb->prepare(
+                "CASE WHEN $trimmed REGEXP %s THEN CAST($trimmed AS DECIMAL(65, 12)) END",
+                '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$'
+            );
+        }
+
+        private function get_window_text_sql($expression, $operator, $value)
+        {
+            if ($operator === 'is' || $operator === 'is_not') {
+                $comparison = $operator === 'is' ? '=' : '<>';
+                return $this->wpdb->prepare("LOWER($expression) $comparison LOWER(%s)", $value);
+            }
+            if (!in_array($operator, ['contains', 'does_not_contain', 'starts_with', 'ends_with'], true)) {
+                return '0 = 1';
+            }
+            $pattern = $this->wpdb->esc_like($value);
+            if ($operator !== 'starts_with') {
+                $pattern = '%' . $pattern;
+            }
+            if ($operator !== 'ends_with') {
+                $pattern .= '%';
+            }
+            $comparison = $operator === 'does_not_contain' ? 'NOT LIKE' : 'LIKE';
+            return $this->wpdb->prepare("LOWER($expression) $comparison LOWER(%s)", $pattern);
+        }
+
+        private function get_window_date_sql($column, $operator, $filter)
+        {
+            $date = $this->window_date_expression($column);
+            $context = $filter['context'] ?? '';
+            if ($context === 'month') {
+                return $this->wpdb->prepare("MONTH($date) $operator %d", $filter['value']);
+            }
+
+            $today = new \DateTimeImmutable('today', wp_timezone());
+            $end = null;
+            switch ($context) {
+                case 'year':
+                    $year = (int) $filter['value'];
+                    if ($year < 1000 || $year > 9998) {
+                        return '0 = 1';
+                    }
+                    $start = $today->setDate($year, 1, 1);
+                    $end = $start->modify('+1 year');
+                    break;
+                case 'exact_date':
+                    $value = (string) $filter['value'];
+                    if (preg_match('/^-?[0-9]{1,15}$/D', $value)) {
+                        $value = gmdate('Y-m-d', (int) floor((int) $value / 1000));
+                    }
+                    if (!preg_match('/^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$/D', $value)) {
+                        return '0 = 1';
+                    }
+                    $start = \DateTimeImmutable::createFromFormat('!Y-m-d', $value, $today->getTimezone());
+                    if ($start === false || $start->format('Y-m-d') !== $value) {
+                        return '0 = 1';
+                    }
+                    break;
+                case 'today':
+                case 'today_and_after':
+                case 'today_and_before':
+                    $start = $today;
+                    break;
+                case 'tomorrow':
+                    $start = $today->modify('+1 day');
+                    break;
+                case 'yesterday':
+                    $start = $today->modify('-1 day');
+                    break;
+                case 'last_seven_days':
+                case 'last_thirty_days':
+                    $start = $today->modify($context === 'last_seven_days' ? '-7 days' : '-30 days');
+                    $end = $today;
+                    break;
+                case 'current_month':
+                    $start = $today->modify('first day of this month');
+                    $end = $start->modify('+1 month');
+                    break;
+                case 'current_year':
+                    $start = $today->setDate((int) $today->format('Y'), 1, 1);
+                    $end = $start->modify('+1 year');
+                    break;
+                default:
+                    return '0 = 1';
+            }
+            $end = $end ?? $start->modify('+1 day');
+            $lower = $this->window_date_boundary($column, $start);
+            $upper = $this->window_date_boundary($column, $end);
+            if ($context === 'today_and_after' || $context === 'today_and_before') {
+                $match = $context === 'today_and_after' ? "$date >= $lower" : "$date < $upper";
+                return $operator === '!=' ? "NOT ($match)" : "($match)";
+            }
+            if (in_array($context, ['year', 'exact_date'], true)) {
+                $comparisons = ['<' => "< $lower", '<=' => "< $upper", '>' => ">= $upper", '>=' => ">= $lower"];
+                if (isset($comparisons[$operator])) {
+                    return "$date {$comparisons[$operator]}";
+                }
+            }
+            $match = "$date >= $lower AND $date < $upper";
+            return $operator === '!=' ? "NOT ($match)" : "($match)";
+        }
+
+        private function window_date_boundary($column, \DateTimeImmutable $local)
+        {
+            $utc = $local->setTimezone(new \DateTimeZone('UTC'));
+            return $this->wpdb->prepare(
+                "CASE WHEN RIGHT(TRIM($column), 1) <> 'Z' AND SUBSTRING(TRIM($column), 5, 1) = '-' THEN %s ELSE %s END",
+                $local->format('Y-m-d H:i:s.u'),
+                $utc->format('Y-m-d H:i:s.u')
+            );
+        }
+
+        private function window_date_expression($column)
+        {
+            $value = "TRIM($column)";
+            $day = '[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])';
+            $time = '([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]';
+            $iso = $this->wpdb->prepare("$value REGEXP %s", "^$day(T{$time}Z| $time)?$");
+            $milliseconds = $this->wpdb->prepare("$value REGEXP %s", '^-?[0-9]{1,15}$');
+            $last_day = "DAY(LAST_DAY(CONCAT(LEFT($value, 7), '-01')))";
+            $clock = "CASE WHEN CHAR_LENGTH($value) = 10 THEN '00:00:00' ELSE SUBSTRING($value, 12, 8) END";
+            return "CASE WHEN $iso THEN
+                CASE WHEN CAST(SUBSTRING($value, 9, 2) AS UNSIGNED) <= $last_day
+                    THEN CAST(CONCAT(LEFT($value, 10), ' ', $clock) AS DATETIME(6)) END
+                WHEN $milliseconds THEN TIMESTAMPADD(MICROSECOND, NULLIF(CAST($value AS SIGNED), 0) * 1000, '1970-01-01 00:00:00.000000')
+                END";
+        }
+
+        private function supports_regexp_replace()
+        {
+            $mariadb = stripos($this->wpdb->db_server_info(), 'MariaDB') !== false;
+            return version_compare($this->wpdb->db_version(), $mariadb ? '10.0.5' : '8.0.0', '>=');
+        }
+
+        private function window_rank_expression($table_name)
+        {
+            // Unranked records sort before the normal ranks. Their IDs define stable fractional
+            // positions near zero, so LexoRank can insert between any two imported records.
+            return "COALESCE(NULLIF(`$table_name`.`rank_order`, ''), "
+                . "CONCAT('0|000000:', LOWER(LPAD(CONV(`$table_name`.`id`, 10, 36), 13, '0')), '1'))";
+        }
+
+        public function orderby($args, $order_each_column = false)
         {
             $sql_string = " ORDER BY ";
             $orderByArgs = [];
@@ -404,7 +771,18 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             foreach ($args['orderby'] as $key => $value) {
                 $value = sanitize_key($value);
                 if (in_array($value, $allowed_columns, true)) {
-                    $orderByArgs[] = "`" . $args['table_name'] . "`.`" . $value . "`";
+                    $column = "`" . $args['table_name'] . "`.`" . $value . "`";
+                    if ($order_each_column && $value === 'rank_order' && !empty($args['editor_window'])) {
+                        $column = $this->window_rank_expression($args['table_name']);
+                    } elseif ($order_each_column && in_array($value, $args['numeric_orderby'] ?? [], true)) {
+                        $column = $this->window_decimal_expression($column);
+                    } elseif ($order_each_column && in_array($value, $args['date_orderby'] ?? [], true)) {
+                        $column = $this->window_date_expression($column);
+                    } elseif ($order_each_column && in_array($value, $args['link_orderby'] ?? [], true)) {
+                        [$url, $label] = $this->window_link_expressions($value, $allowed_columns);
+                        $column = "LOWER(TRIM(COALESCE(NULLIF($label, ''), $url)))";
+                    }
+                    $orderByArgs[] = $column;
                 }
             }
 
@@ -412,13 +790,12 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
                 $orderByArgs[] = "`" . $args['table_name'] . "`.`id`";
             }
 
-            $sql_string = $sql_string . implode(',', $orderByArgs);
-
             // Whitelist order direction
             $order = strtoupper(trim($args['order']));
-            $sql_string .= in_array($order, ['ASC', 'DESC'], true) ? " " . $order : " ASC";
+            $direction = in_array($order, ['ASC', 'DESC'], true) ? ' ' . $order : ' ASC';
+            $separator = $order_each_column ? $direction . ',' : ',';
 
-            return $sql_string;
+            return $sql_string . implode($separator, $orderByArgs) . $direction;
         }
 
         public function get_table_columns($table_name)
@@ -1046,6 +1423,301 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
 
             error_log('sanitize_column_type: rejected invalid column type: ' . substr($column_type, 0, 100));
             return '';
+        }
+
+        /**
+         * Create the records table of a table if it is missing, then bring its columns in line with
+         * the table meta: add the missing columns, add or drop the column_N_meta columns of url,
+         * button and file cells, and drop the columns the request deleted. Rows are never touched.
+         *
+         * @param integer $table_id
+         * @param array $table_meta The table meta data (columns). Empty creates only the default columns.
+         * @param array $requests Reads $requests['columns_deleted']: ids of the columns to drop.
+         * @return bool False for an invalid table id or when CREATE/ALTER fails; true otherwise.
+         */
+        public function ensure_table($table_id, array $table_meta = array(), array $requests = array())
+        {
+            $table_name = $this->table_catalog->get_table_name($table_id);
+            if (empty($table_name)) {
+                return false;
+            }
+
+            $table_columns = $this->table_catalog->helper->get_table_columns($table_meta);
+
+            if (!$this->table_catalog->table_exists($table_id)) {
+                $schema = $this->schema->get_schema($table_columns);
+                // Do not re-check table_exists() here: WP unit tests rewrite CREATE to TEMPORARY
+                // tables, which SHOW TABLES / INFORMATION_SCHEMA do not list.
+                $created = $this->wpdb->query("CREATE TABLE IF NOT EXISTS {$table_name} ( {$schema} ) " . $this->wpdb->get_charset_collate());
+                if ($created === false || $this->wpdb->last_error !== '') {
+                    return false;
+                }
+            }
+
+            $existing_columns = array_column((array) $this->get_table_columns($table_name), 'Field');
+            if ($this->wpdb->last_error !== '') {
+                return false;
+            }
+
+            foreach ($table_columns as $table_column) {
+                if (!$this->add_text_column($table_name, $table_column, $existing_columns)) {
+                    return false;
+                }
+            }
+
+            foreach ($this->cell_meta_columns($table_meta) as $name => $required) {
+                if ($required && !$this->add_text_column($table_name, $name, $existing_columns)) {
+                    return false;
+                }
+            }
+
+            $columns_deleted = (array) ($requests['columns_deleted'] ?? []);
+            return !empty($requests['defer_drops']) || (
+                $this->reset_retained_columns($table_id, $table_meta, $columns_deleted) !== false
+                && $this->drop_unused_columns($table_id, $table_meta, $columns_deleted)
+            );
+        }
+
+        /**
+         * @return bool False when the ALTER fails; true when the column exists or was added.
+         */
+        private function add_text_column($table_name, $column_name, array &$existing_columns)
+        {
+            $column_name = $this->sanitize_column_name($column_name);
+            if (empty($column_name) || in_array($column_name, $existing_columns, true)) {
+                return true;
+            }
+            $result = $this->wpdb->query("ALTER TABLE {$table_name} ADD COLUMN `{$column_name}` text default '';");
+            if ($result === false || $this->wpdb->last_error !== '') {
+                return false;
+            }
+            $existing_columns[] = $column_name;
+            return true;
+        }
+
+        /**
+         * A legacy column deletion can name a retained column. Clear its old values
+         * before row writes and keep the column available for the incoming cells.
+         */
+        public function reset_retained_columns($table_id, array $table_meta, array $columns_deleted)
+        {
+            $active = $this->table_catalog->helper->get_table_columns($table_meta);
+            $retained = array_intersect($this->requested_column_names($columns_deleted), $active);
+            $meta_columns = $this->cell_meta_columns($table_meta);
+            $drop = $restore = $retained;
+            foreach ($retained as $name) {
+                $meta_name = $name . '_meta';
+                $drop[] = $meta_name;
+                if (!empty($meta_columns[$meta_name])) {
+                    $restore[] = $meta_name;
+                }
+            }
+
+            if (!$this->alter_columns($table_id, $drop, $restore)) {
+                return false;
+            }
+            return array_map('intval', array_keys(array_intersect($active, $retained)));
+        }
+
+        /** Remove obsolete columns and metadata after the save's other writes. */
+        public function drop_unused_columns($table_id, array $table_meta, array $columns_deleted)
+        {
+            $active = $this->table_catalog->helper->get_table_columns($table_meta);
+            $obsolete = array_diff($this->requested_column_names($columns_deleted), $active);
+            $drop = array_keys(array_filter($this->cell_meta_columns($table_meta), function ($required) {
+                return !$required;
+            }));
+            foreach ($obsolete as $name) {
+                $drop[] = $name;
+                $drop[] = $name . '_meta';
+            }
+
+            return $this->alter_columns($table_id, $drop);
+        }
+
+        private function requested_column_names(array $ids)
+        {
+            $names = [];
+            foreach ($ids as $id) {
+                if ((is_int($id) && $id >= 0) || (is_string($id) && ctype_digit($id))) {
+                    $names[] = 'column_' . $id;
+                }
+            }
+            return $names;
+        }
+
+        /** Apply the selected DROP and ADD clauses in one ALTER. */
+        private function alter_columns($table_id, array $drop, array $restore = [])
+        {
+            $table_name = $this->table_catalog->get_table_name($table_id);
+            if (empty($table_name)) {
+                return false;
+            }
+
+            if (empty($drop)) {
+                return true;
+            }
+
+            $existing = array_column((array) $this->get_table_columns($table_name), 'Field');
+            if ($this->wpdb->last_error !== '') {
+                return false;
+            }
+            $drop = array_intersect(array_unique($drop), $existing);
+            if (empty($drop)) {
+                return true;
+            }
+
+            // Clause names are generated from validated numeric IDs and matched to the physical schema.
+            $clauses = array_map(function ($name) {
+                return 'DROP COLUMN `' . $name . '`';
+            }, $drop);
+            foreach (array_intersect(array_unique($restore), $drop) as $name) {
+                $clauses[] = 'ADD COLUMN `' . $name . "` TEXT DEFAULT ''";
+            }
+            $sql = $this->wpdb->prepare('ALTER TABLE %1s ' . implode(', ', $clauses), $table_name);
+            $result = $this->wpdb->query($sql);
+            return $result !== false && $this->wpdb->last_error === '';
+        }
+
+        private function cell_meta_columns(array $table_meta)
+        {
+            $columns = [];
+            foreach (($table_meta['columns'] ?? []) as $column) {
+                $id = $column['id'] ?? null;
+                if ((is_int($id) && $id >= 0) || (is_string($id) && ctype_digit($id))) {
+                    $columns['column_' . $id . '_meta'] = in_array($column['format'] ?? '', ['url', 'button', 'file'], true);
+                }
+            }
+            return $columns;
+        }
+
+        /**
+         * Delete one row of a records table.
+         *
+         * @param string $table_name The table name, with or without the table prefix.
+         * @param integer|string $record_id
+         * @return int|false The number of deleted rows (1), false if the row does not exist, the
+         *                   id or table name is invalid, or the delete failed.
+         */
+        public function delete_record($table_name, $record_id)
+        {
+            $table_name = $this->normalize_tablesome_table_name($table_name);
+            $record_id = $this->normalize_record_id($record_id);
+            if ($table_name === false || $record_id === 0) {
+                return false;
+            }
+
+            $result = $this->wpdb->delete($table_name, array('id' => $record_id), array('%d'));
+            return empty($result) ? false : $result;
+        }
+
+        /**
+         * Update columns of one row of a records table. The values are stored exactly as given
+         * (pass them unslashed); only keys that are columns of the table are written, never `id`.
+         *
+         * @param string $table_name The table name, with or without the table prefix.
+         * @param integer|string $record_id
+         * @param array $data column name => value
+         * @return int|bool The number of changed rows; true if no given value differs from the
+         *                  stored row (no query is run); false if the row does not exist, the id,
+         *                  table name or a value is invalid, the update failed or changed no row
+         *                  (then $wpdb->last_error is empty and $wpdb->rows_affected is 0).
+         */
+        public function update_record_by_id($table_name, $record_id, array $data)
+        {
+            $table_name = $this->normalize_tablesome_table_name($table_name);
+            $record_id = $this->normalize_record_id($record_id);
+            if ($table_name === false || $record_id === 0) {
+                return false;
+            }
+
+            $item = $this->wpdb->get_row($this->wpdb->prepare("SELECT * FROM {$table_name} WHERE id = %d", $record_id), ARRAY_A);
+            if (empty($item)) {
+                return false;
+            }
+
+            unset($data['id']);
+            $data = array_intersect_key($data, $item);
+
+            $changed = false;
+            foreach ($data as $column => $value) {
+                if (!is_scalar($value) && !is_null($value)) {
+                    return false;
+                }
+                // wpdb returns every column as a string (or null).
+                if ((is_null($value) ? null : (string) $value) !== $item[$column]) {
+                    $changed = true;
+                }
+            }
+            if (!$changed) {
+                return true;
+            }
+
+            $save = array();
+            foreach ($data as $column => $value) {
+                if (in_array($column, array('post_id', 'author_id'), true)) {
+                    $value = intval($value);
+                } elseif (in_array($column, array('created_at', 'updated_at'), true)) {
+                    $timestamp = is_null($value) ? false : strtotime((string) $value);
+                    if ($timestamp === false) {
+                        continue;
+                    }
+                    $value = gmdate('Y-m-d H:i:s', $timestamp);
+                }
+                $save[$column] = $value;
+            }
+            if (empty($save)) {
+                return false;
+            }
+
+            $result = $this->wpdb->update($table_name, $save, array('id' => $record_id));
+            return empty($result) ? false : $result;
+        }
+
+        /** @return int The positive integer id, or 0 if $record_id is not one. */
+        private function normalize_record_id($record_id)
+        {
+            if (!is_int($record_id) && !(is_string($record_id) && ctype_digit($record_id))) {
+                return 0;
+            }
+            return absint($record_id);
+        }
+
+        /**
+         * Copy the records table of a table to the records table of another: create the destination
+         * with the schema of the source, then copy the rows.
+         *
+         * An empty source is a successful duplicate (the cloned schema is kept). A failed count is
+         * never mistaken for an empty source.
+         *
+         * @param integer $source_table_id
+         * @param integer $destination_table_id
+         * @return bool
+         */
+        public function duplicate_table_storage($source_table_id, $destination_table_id)
+        {
+            $source = $this->table_catalog->get_table_name($source_table_id);
+            $destination = $this->table_catalog->get_table_name($destination_table_id);
+            if (empty($source) || empty($destination)) {
+                return false;
+            }
+
+            $cloned = $this->wpdb->query("CREATE TABLE IF NOT EXISTS {$destination} LIKE {$source}");
+            if (empty($cloned)) {
+                return false;
+            }
+
+            $source_records_count = intval($this->wpdb->get_var("SELECT COUNT(*) FROM {$source}"));
+            if ($this->wpdb->last_error !== '') {
+                return false;
+            }
+            if ($source_records_count === 0) {
+                return true;
+            }
+
+            // INSERT ... SELECT of zero rows would report 0, which is why an empty source returns above.
+            $copied = $this->wpdb->query("INSERT INTO {$destination} SELECT * FROM {$source}");
+            return !empty($copied);
         }
 
         public function delete_table($table_id)

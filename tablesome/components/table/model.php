@@ -34,6 +34,14 @@ if (!class_exists('\Tablesome\Components\Table\Model')) {
         public function get_tablesome_viewProps($args = [])
         {
             $this->collection = $this->get_collectionProps($args);
+            $editor = $this->collection['mode'] === 'editor' && is_admin() && (int) $this->table_id > 0;
+            if ($editor || ($this->collection['mode'] === 'read-only' && !empty($args['shortcode_source_id']))) {
+                $window = new Shortcode_Window();
+                $initial = $window->get_initial_page($this, $this->collection, $args['shortcode_source_id'] ?? 0);
+                if ($initial !== null) {
+                    return $initial;
+                }
+            }
 
             $viewProps = [
                 'collection' => $this->collection,
@@ -428,13 +436,65 @@ if (!class_exists('\Tablesome\Components\Table\Model')) {
 
         public function get_rows_new($collection)
         {
-            /** Getting Records */
-            $table_instance = $this->tablesome_db->create_table_instance($this->table_id);
+            $table = $this->tablesome_db->create_table_instance($this->table_id);
+            $query = $this->get_rows_query($collection, $table->name);
+            return is_wp_error($query) ? [] : $this->tablesome_db->get_rows($query);
+        }
+
+        /**
+         * Read a page from this table's view. The collection and SQL query
+         * options must be built on the server for the current viewer.
+         */
+        public function get_rows_window($collection, $page, array $view_query = [], $page_size = null)
+        {
+            $table_name = $this->tablesome_db->table_catalog->get_table_name($this->table_id);
+            $query = $this->get_rows_query($collection, $table_name, ($collection['mode'] ?? '') === 'editor', $view_query['saved_filter'] ?? []);
+            if (is_wp_error($query)) {
+                return $query;
+            }
+
+            $query['editor_window'] = ($collection['mode'] ?? '') === 'editor';
+            $default_size = ($collection['mode'] ?? '') === 'editor' ? 10 : ($collection['display']['numOfRecordsPerPage'] ?? 25);
+            $page_size = min(200, max(1, (int) ($page_size ?? $default_size)));
+            $page = min(intdiv(PHP_INT_MAX, $page_size), max(0, (int) $page));
+            $query['limit'] = $page_size;
+            $query['offset'] = $page * $page_size;
+            if (!empty($view_query['where'])) {
+                $existing_where = isset($query['where']) && is_array($query['where']) ? $query['where'] : [];
+                $query['where'] = array_merge($existing_where, $view_query['where']);
+            }
+            if (!empty($view_query['orderby'])) {
+                $query['orderby'] = $view_query['orderby'];
+                $query['order'] = $view_query['order'];
+                $query['numeric_orderby'] = $view_query['numeric_orderby'] ?? [];
+                $query['date_orderby'] = $view_query['date_orderby'] ?? [];
+                $query['link_orderby'] = $view_query['link_orderby'] ?? [];
+            }
+            if (isset($view_query['view_search'])) {
+                $query['view_search'] = $view_query['view_search'];
+            }
+            if (isset($view_query['view_filters'])) {
+                $query['view_filters'] = $view_query['view_filters'];
+            }
+            if (!empty($view_query['calculation_ids'])) {
+                $query['calculation_ids'] = $view_query['calculation_ids'];
+            }
+            if (isset($view_query['export_rows'])) {
+                $query['export_rows'] = $view_query['export_rows'];
+            } elseif (!empty($view_query['rank_neighbors'])) {
+                $query['rank_neighbors'] = true;
+            }
+
+            return $this->tablesome_db->get_rows_page($query);
+        }
+
+        private function get_rows_query($collection, $table_name, $editor = false, array $saved_filter = [])
+        {
             $number = isset($collection['pagination']) && $collection['pagination'] == 1 ? $collection["display"]['numOfRecordsPerPage'] : 0;
 
             $query = array(
                 'table_id' => $this->table_id,
-                'table_name' => $table_instance->name,
+                'table_name' => $table_name,
                 'number' => $number,
                 'orderby' => array('rank_order', 'id'),
                 'order' => 'asc',
@@ -448,24 +508,14 @@ if (!class_exists('\Tablesome\Components\Table\Model')) {
             $args['table_meta'] = $this->table_meta;
 
             $access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
-            $args = $access_controller->scope_private_view_query($args);
-            if (is_wp_error($args)) {
-                return [];
+            if ($editor && $access_controller->can_manage_table($this->table_id)
+                && current_user_can('edit_post', $this->table_id)) {
+                return $args;
             }
-
-            // New Method
-            $rows = $this->tablesome_db->get_rows($args);
-
-            // Old Method
-            // $result = $this->tablesome_db->query($query);
-            // $records = isset($result->items) ? $result->items : [];
-            // $rows = $this->tablesome_db->get_formatted_rows($records, $this->table_meta, $collection);
-
-            // $rows = [];
-
-            // error_log("get_rows_new() rows: " . print_r($rows, true));
-
-            return $rows;
+            if ($saved_filter !== []) {
+                return (new Filter_Table_Model())->scope_filtered_query($args, $saved_filter);
+            }
+            return $access_controller->scope_private_view_query($args);
         }
 
         // Refactor: is this method used anywhere?

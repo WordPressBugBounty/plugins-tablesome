@@ -50,7 +50,7 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\Hubspot')) {
 
                 if ($token_expired) {
                     Retry::set_integration($this->integration);
-                    return Retry::call($this, 'get_static_lists', []);
+                    return Retry::call([$this, 'get_static_lists'], []);
                 }
                 Retry::reset_count();
                 $data = $this->get_formated_lists($data["lists"]);
@@ -82,7 +82,7 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\Hubspot')) {
 
                 if ($token_expired) {
                     Retry::set_integration($this->integration);
-                    return Retry::call($this, 'get_properties', []);
+                    return Retry::call([$this, 'get_properties'], []);
                 }
                 Retry::reset_count();
 
@@ -113,8 +113,6 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\Hubspot')) {
 
             $response = wp_remote_post($url, $args);
 
-            error_log('add_contact $response : ' . print_r(json_decode(wp_remote_retrieve_body($response), true), true));
-
             if (is_wp_error($response)) {
                 $data = [
                     'status' => "failed",
@@ -128,7 +126,7 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\Hubspot')) {
 
                 if ($token_expired) {
                     Retry::set_integration($this->integration);
-                    return Retry::call($this, 'add_contact', [$properties]);
+                    return Retry::call([$this, 'add_contact'], [$properties]);
                 }
                 Retry::reset_count();
                 $data = array_merge([
@@ -478,6 +476,16 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\Hubspot')) {
                 return false;
             }
 
+            return $this->add_contact_id_to_static_list($contact_id, $list_id);
+        }
+
+        /**
+         * Add an existing contact to a static list. The token-expired retry
+         * repeats only this request: repeating the create-only contact POST
+         * would get 409 CONFLICT and the list add would never happen.
+         */
+        public function add_contact_id_to_static_list($contact_id, $list_id)
+        {
             $subscriber_data = ["vids" => [$contact_id]];
             $data = $this->api_credentials_handler->get_api_credentials("hubspot");
             $url = "https://api.hubapi.com/contacts/v1/lists/$list_id/add";
@@ -491,7 +499,6 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\Hubspot')) {
             );
 
             $response = wp_remote_post($url, $args);
-            error_log(' response : ' . print_r($response, true));
 
             if (is_wp_error($response)) {
                 $data = [
@@ -506,7 +513,7 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\Hubspot')) {
 
                 if ($token_expired) {
                     Retry::set_integration($this->integration);
-                    return Retry::call($this, 'add_contact_to_static_list', [$args]);
+                    return Retry::call([$this, 'add_contact_id_to_static_list'], [$contact_id, $list_id]);
                 }
                 Retry::reset_count();
                 $data = array_merge([

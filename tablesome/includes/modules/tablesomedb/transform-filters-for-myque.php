@@ -9,7 +9,6 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB\Transform_Filters_For
             $transformed_filters = [];
             foreach ($filters_source as $group) {
                 // error_log('$filters_source : ' . print_r($filters_source, true));
-                error_log('$group : ' . print_r($group, true));
                 foreach ($group['conditions'] as $condition) {
                     $t_condition = [];
                     $t_condition['operand_1'] = $condition['operand_1']['id'];

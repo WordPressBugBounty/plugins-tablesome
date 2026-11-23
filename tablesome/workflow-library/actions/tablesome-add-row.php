@@ -2,6 +2,7 @@
 
 namespace Tablesome\Workflow_Library\Actions;
 
+use Tablesome\Includes\Modules\Myque\Helper;
 use Tablesome\Includes\Modules\Workflow\Action;
 use Tablesome\Includes\Modules\Workflow\Traits\Cell_Format;
 use Tablesome\Includes\Modules\Workflow\Traits\Tablesome_Add_Row_Preprocessor;
@@ -66,6 +67,12 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
             // 1. Add Table Columns (if needed)
             $event_params = $this->update_table_columns($event_params);
 
+            $row_values = $this->get_row_values($event_params);
+            if ($row_values === false) {
+                do_action('tablesome_after_action', false, 'tablesome_add_row');
+                return false;
+            }
+
             // 3. Update Table Meta
             $event_params = $this->update_postmeta($event_params);
 
@@ -74,8 +81,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
             // error_log('after update_postmeta event_params[table_meta][columns]:' . print_r($event_params['table_meta']['columns'], true));
 
             // 2. Add Table Rows
-            $row_values = $this->get_row_values($event_params);
-
             // error_log('row_values: ' . print_r($row_values, true));
             $result = $this->check_and_insert_table_row($row_values, $event_params);
 
@@ -111,6 +116,7 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
 
             $source_data = $event_params['source_data'];
             $fields_map = $event_params['fields_map'];
+            $destination_formats = array_column($event_params['table_columns'], 'format', 'id');
 
             // error_log('$source_data:' . print_r($source_data, true));
             // error_log('$fields_map:' . print_r($fields_map, true));
@@ -151,13 +157,16 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
 
                 //  error_log('get_row_values() $field_name:' . $field_name);
                 // error_log('get_row_values() $field_value:' . $field_value);
-                if ($column_format == 'text') {
-                    $field_value = (string) $field_value;
-                }
-
                 // Special case - wpforms date-time field with 'time' format (field option in wpforms)
                 if ($column_format == 'text' && isset($field_data['type']) && $field_data['type'] == 'date-time') {
-                    $field_value = (string) $field_data['value'];
+                    $field_value = $field_data['value'];
+                }
+                if (in_array($destination_formats[$column_id] ?? '', ['url', 'button'], true)
+                    && !Helper::is_valid_link_cell(['value' => $field_value] + $field_data)) {
+                    return false;
+                }
+                if ($column_format == 'text') {
+                    $field_value = (string) $field_value;
                 }
 
                 $row_values[$db_column_name] = $field_value;
@@ -206,12 +215,12 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
             $db_table = $tablesome_db->create_table_instance($event_params['table_id'], $event_params['table_meta']);
 
-            $query = $tablesome_db->query(array(
-                'table_id' => $event_params['table_id'],
-                'table_name' => $db_table->name,
-            ));
             $default_record_values = $this->get_record_default($event_params['table_id']);
             $insert_record_data = array_merge(array(), $default_record_values, $row_values);
+            $insert_record_data = (new \Tablesome\Includes\Modules\Myque\Helper())->sanitize_record_markup(
+                $insert_record_data,
+                $event_params['table_meta']
+            );
 
             $conditional_args = $this->get_conditional_args($event_params['action_meta']);
 
@@ -237,7 +246,7 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
 
             $this->insert_missing_columns($insert_record_data, $db_table->name);
             // error_log('query: ' . print_r($insert_record_data, true));
-            $result = $this->datatable->record->insert($query, $insert_record_data, $conditional_args);
+            $result = $this->datatable->record->insert($insert_record_data, $conditional_args);
             return $result;
         }
 
@@ -783,7 +792,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
                 $new_fields[] = $single_map;
             }
 
-            error_log('$new_fields' . print_r($new_fields, true));
 
             // error_log("new_fields: " . print_r($new_fields, true));
 

@@ -123,11 +123,14 @@ if (!class_exists('\Tablesome\Includes\Modules\Upload_File_Validator')) {
             };
 
             add_filter('upload_mimes', $mime_filter, PHP_INT_MAX, 2);
+            // Scoped to this call only; never registered site-wide (#2521).
+            $spreadsheet_rescue = \Tablesome\Includes\Filters::add_spreadsheet_rescue();
 
             try {
                 return wp_check_filetype_and_ext($file, $filename, $allowed_mimes);
             } finally {
                 remove_filter('upload_mimes', $mime_filter, PHP_INT_MAX);
+                \Tablesome\Includes\Filters::remove_spreadsheet_rescue($spreadsheet_rescue);
             }
         }
 

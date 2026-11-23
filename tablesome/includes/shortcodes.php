@@ -33,6 +33,8 @@ if (!class_exists('\Tablesome\Includes\Shortcodes')) {
 
             $Actions = new Actions();
             $Actions->handle_frontend_assets($args['table_id'], 'tablesome_shortcode');
+            $source_id = is_singular() ? (int) get_queried_object_id() : 0;
+            $args['shortcode_source_id'] = $source_id === (int) get_the_ID() ? $source_id : 0;
             $table = new \Tablesome\Components\Table\Controller();
             return $table->get_view($args);
         }

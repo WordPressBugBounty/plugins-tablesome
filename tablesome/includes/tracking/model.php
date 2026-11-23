@@ -11,13 +11,12 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
     {
         public function get_data()
         {
-            $crud = new \Tablesome\Includes\Db\CRUD();
             $tables = $this->get_tables();
             $options_data = $this->get_options_data();
             $data = $this->get_required_fields_data_from_setting($options_data);
             $args = $this->get_exclude_tables_args();
 
-            $table_collection_data = $crud->get_tables_collection($args);
+            $table_collection_data = $this->get_table_collection_data($args);
             $table_features = $this->get_table_features($tables);
             $workflow_events = $this->get_workflow_events($tables);
 
@@ -343,6 +342,48 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
             $features['frontend_editing_tables_count'] = $frontend_editing_tables_count;
             $features['add_row_action_auto_mapping_off_count'] = $add_row_action_auto_mapping_off_count;
             return $features;
+        }
+
+        /**
+         * Tables count, column format counts and records count of the site.
+         *
+         * @param array $args Reads $args['post__not_in']: table ids to leave out.
+         */
+        public function get_table_collection_data(array $args = array())
+        {
+            $post_args = array(
+                'post_type' => TABLESOME_CPT,
+                'numberposts' => -1,
+            );
+            if (!empty($args['post__not_in'])) {
+                $post_args['post__not_in'] = $args['post__not_in'];
+            }
+            $tables = get_posts($post_args);
+
+            $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
+
+            return array(
+                'tables_count' => !empty($tables) ? count($tables) : 0,
+                'tables_column_format_collection' => $this->get_tables_column_formats_count($tables),
+                'tables_records_count' => $tablesome_db->get_tables_records_count($tables),
+            );
+        }
+
+        private function get_tables_column_formats_count($tables)
+        {
+            $collection = array();
+            foreach ($tables as $table) {
+                $table_meta = get_tablesome_data($table->ID);
+                $columns = isset($table_meta['columns']) ? $table_meta['columns'] : array();
+                foreach ($columns as $column) {
+                    $format = isset($column['format']) ? $column['format'] : '';
+                    if (empty($format)) {
+                        continue;
+                    }
+                    $collection[$format] = isset($collection[$format]) ? $collection[$format] + 1 : 1;
+                }
+            }
+            return $collection;
         }
 
         private function get_tables()

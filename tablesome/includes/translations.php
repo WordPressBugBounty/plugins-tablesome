@@ -38,6 +38,7 @@ if (!class_exists('\Tablesome\Includes\Translations')) {
                 'filter_placeholder' => __('Type to filter ...', 'tablesome'),
                 'column_placeholder' => __('Column name...', 'tablesome'),
                 'export' => __('Export', 'tablesome'),
+                'export_failed' => __('Could not export the table. Try again.', 'tablesome'),
                 'export_table' => __('Export Table', 'tablesome'),
                 'export_table_header' => __('Export Table as', 'tablesome'),
                 'export_table_csv' => __('CSV (.csv)', 'tablesome'),

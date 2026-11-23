@@ -22,8 +22,6 @@ if (!class_exists('\Tablesome\Workflow_Library\External_Apis\GDrive')) {
             while ($can_fetch) {
                 $response = $this->get_spreadsheets_by_page($access_token, $next_page_token);
                 $response_code = wp_remote_retrieve_response_code($response);
-                error_log("get_spreadsheets_by_page response_code: " . wp_json_encode($response_code));
-                error_log("get_spreadsheets_by_page: " . wp_json_encode($response));
                 $data = json_decode(wp_remote_retrieve_body($response), true);
 
                 $is_authorization_error = isset($data['error']['code']) && $data['error']['code'] == 401;

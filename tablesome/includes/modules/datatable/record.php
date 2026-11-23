@@ -11,7 +11,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
         public $access_controller;
         public $wpdb;
         public $myque;
-        public $table_crud_wp;
+        public $table_catalog;
 
         public function __construct()
         {
@@ -19,11 +19,11 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
             $this->access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
             $this->wpdb = $wpdb;
             $this->myque = new \Tablesome\Includes\Modules\Myque\Myque();
-            $this->table_crud_wp = new \Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP();
+            $this->table_catalog = new \Tablesome\Includes\Modules\Myque\TableCatalog();
 
         }
 
-        public function insert($query, $data, $insert_args = [])
+        public function insert($data, $insert_args = [])
         {
             $post_id = isset($data['post_id']) ? $data['post_id'] : 0;
             /** Return, if post-id doesn't exists or that value is 0 */
@@ -34,12 +34,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
              */
             $data = $this->get_additional_data($data);
 
-            /** Insert the record using berlinDB */
-            // $record_id = $query->add_item($data);
-
-            /** Insert the record using MyQue */
-
-            $table_name = $this->table_crud_wp->get_table_name($post_id, 1);
+            $table_name = $this->table_catalog->get_table_name($post_id, 1);
 
             // Move all properties in $data starting with "column_" to $data['content']
             // foreach ($data as $key => $value) {
@@ -111,7 +106,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
             return $allowed_cells;
         }
 
-        public function update_single_record($query, $record_id, $user_record, $db_record_obj)
+        public function update_single_record($table_name, $record_id, $user_record, $db_record_obj)
         {
             $post_id = isset($user_record['post_id']) ? $user_record['post_id'] : 0;
 
@@ -122,7 +117,11 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
                 return false;
             }
 
+            $updates_rank = array_key_exists('rank_order', $user_record);
             $user_record = $this->get_additional_data($user_record);
+            if (!$updates_rank) {
+                unset($user_record['rank_order']);
+            }
 
             // Don't update the created_at, author_id columns when updating the record
 
@@ -132,12 +131,19 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
                 }
             }
 
-            // Update the record using berlinDB. Its validate_item() strips slashes from every string
-            // (it expects slashed input), so slash the values to store them as sent.
-            $result = $query->update_item($record_id, wp_slash($user_record));
+            // Preserve the old editor update behavior for array-valued cells.
+            // Myque itself still requires scalar SQL values.
+            foreach ($user_record as $column => $value) {
+                if (is_array($value) && preg_match('/^column_[0-9]+$/D', $column)) {
+                    $user_record[$column] = '';
+                }
+            }
 
-            // Berlin-DB reports zero affected SQL rows as false. Distinguish an error-free
-            // no-op from an actual storage error without changing the shared database library.
+            // Myque stores the values as sent (unslashed).
+            $result = $this->myque->update_record_by_id($table_name, $record_id, $user_record);
+
+            // A zero-row UPDATE is reported as false. Distinguish an error-free
+            // no-op from an actual storage error.
             if ($result === true || ($result === false && $this->wpdb->last_error === ''
                 && $this->wpdb->rows_affected === 0 && preg_match('/^\s*UPDATE\b/i', $this->wpdb->last_query))) {
                 return 0;

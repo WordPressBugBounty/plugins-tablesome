@@ -25,7 +25,6 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Import')) {
                 return new \WP_Error($error_code, $this->get_error_message($error_code));
             }
             
-            $crud = new \Tablesome\Includes\Db\CRUD();
             error_log('[START] : ' . get_app_memory_usage());
             $params = $request->get_params();
 

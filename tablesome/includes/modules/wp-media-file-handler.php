@@ -58,35 +58,43 @@ if (!class_exists('\Tablesome\Includes\Modules\WP_Media_File_Handler')) {
                 @unlink($file_path);
             }
 
-            // Security: Validate the actual file type from content
-            $wp_filetype = wp_check_filetype_and_ext($tmp, $filename . '.' . $extension, null);
+            // The spreadsheet rescue covers both type checks below: this one and the one inside
+            // media_handle_sideload(). Scoped to this upload only; never site-wide (#2521).
+            $spreadsheet_rescue = \Tablesome\Includes\Filters::add_spreadsheet_rescue();
+
+            try {
+                // Security: Validate the actual file type from content
+                $wp_filetype = wp_check_filetype_and_ext($tmp, $filename . '.' . $extension, null);
             
-            // Reject if file type validation fails
-            if ($wp_filetype['type'] === false || empty($wp_filetype['ext'])) {
-                @unlink($tmp);
-                error_log('Tablesome: File type validation failed for: ' . $filename . '.' . $extension);
-                return 0;
-            }
+                // Reject if file type validation fails
+                if ($wp_filetype['type'] === false || empty($wp_filetype['ext'])) {
+                    @unlink($tmp);
+                    error_log('Tablesome: File type validation failed for: ' . $filename . '.' . $extension);
+                    return 0;
+                }
 
-            // Security: Ensure the MIME type is allowed by the WordPress/site policy
-            if (!in_array($wp_filetype['type'], $wp_allowed_mime_types, true)) {
-                @unlink($tmp);
-                error_log('Tablesome: MIME type not allowed by site policy: ' . $wp_filetype['type']);
-                return 0;
-            }
+                // Security: Ensure the MIME type is allowed by the WordPress/site policy
+                if (!in_array($wp_filetype['type'], $wp_allowed_mime_types, true)) {
+                    @unlink($tmp);
+                    error_log('Tablesome: MIME type not allowed by site policy: ' . $wp_filetype['type']);
+                    return 0;
+                }
 
-            $args = array(
-                'name' => "$filename." . $wp_filetype['ext'],
-                'tmp_name' => $tmp,
-            );
+                $args = array(
+                    'name' => "$filename." . $wp_filetype['ext'],
+                    'tmp_name' => $tmp,
+                );
 
-            $attachment_id = media_handle_sideload($args, 0);
+                $attachment_id = media_handle_sideload($args, 0);
             
-            if (is_wp_error($attachment_id)) {
-                error_log('Tablesome: media_handle_sideload error: ' . $attachment_id->get_error_message());
-            }
+                if (is_wp_error($attachment_id)) {
+                    error_log('Tablesome: media_handle_sideload error: ' . $attachment_id->get_error_message());
+                }
 
-            return $attachment_id ? $attachment_id : 0;
+                return $attachment_id ? $attachment_id : 0;
+            } finally {
+                \Tablesome\Includes\Filters::remove_spreadsheet_rescue($spreadsheet_rescue);
+            }
         }
     }
 }

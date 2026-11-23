@@ -28,14 +28,12 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Style')) {
     {
         private static $default;
         private static $is_premium;
-        private static $font_families;
         private static $text_alignment;
 
         public function __construct()
         {
             self::$default = Common::get_default();
             self::$is_premium = tablesome_fs()->can_use_premium_code__premium_only();
-            self::$font_families = Common::get_font_family();
             self::$text_alignment = Common::get_text_alignment();
         }
 
@@ -204,7 +202,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Style')) {
             return $style_layout;
         }
 
-        public static function get_fields()
+        public static function get_fields($include_font_options = true)
         {
 
             $standard = [
@@ -454,7 +452,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Style')) {
                 [
                     "id" => "standard-font-family",
                     "type" => "select",
-                    "options" => self::$font_families,
+                    "options" => $include_font_options ? Common::get_font_family() : [],
                     "default" => self::$default["font-family"],
                     "placeholder" => "Choose Font Family",
                     "extra" => [
@@ -558,7 +556,14 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Style')) {
             $search = new SearchField();
             $filter = new FilterField();
 
-            $customize = array_merge($customize, $header::get_fields(), $row::get_fields(), $pagination::get_fields(), $search::get_fields(), $filter::get_fields());
+            $customize = array_merge(
+                $customize,
+                $header::get_fields($include_font_options),
+                $row::get_fields($include_font_options),
+                $pagination::get_fields($include_font_options),
+                $search::get_fields($include_font_options),
+                $filter::get_fields($include_font_options)
+            );
 
             $global = [
                 [

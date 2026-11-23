@@ -1,27 +1,22 @@
 <?php
 
-namespace Tablesome\Includes\Lib\Table_Crud_WP;
+namespace Tablesome\Includes\Modules\Myque;
 
 if (!defined('ABSPATH')) {
     exit;
 } // Exit if accessed directly
 
-if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP')) {
-    class Table_Crud_WP
+if (!class_exists('\Tablesome\Includes\Modules\Myque\TableCatalog')) {
+    /**
+     * Names, existence, columns and multi-row inserts of the per-table records tables
+     * ({$wpdb->prefix}tablesome_table_{table_id}). Together with Mysql it is the only storage gateway.
+     */
+    class TableCatalog
     {
         public $wpdb;
         public $wp_prefix;
         public $helper;
         public $schema;
-
-        public $default_columns_fields = array(
-            'id',
-            'post_id',
-            'author_id',
-            'created_at',
-            'updated_at',
-            'rank_order',
-        );
 
         public function __construct()
         {
@@ -29,16 +24,16 @@ if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP')) {
             $this->wpdb = $wpdb;
             $this->wp_prefix = $this->wpdb->prefix;
 
-            $this->helper = new \Tablesome\Includes\Lib\Table_Crud_WP\Helper();
-            $this->schema = new \Tablesome\Includes\Lib\Table_Crud_WP\Schema();
+            $this->helper = new \Tablesome\Includes\Modules\Myque\Helper();
+            $this->schema = new \Tablesome\Includes\Modules\Myque\Schema();
         }
 
         /**
-         * Use of this method for get the tablename by table-id
+         * The table name of a table id.
          *
-         * @param integer|string $table_id | $table_name
-         * @param integer $prefix
-         * @return string table-name
+         * @param integer|string $table_id
+         * @param integer $prefix 0 returns the name without the WordPress table prefix.
+         * @return string The table name, or '' if $table_id is not a positive integer.
          */
         public function get_table_name($table_id, $prefix = 1)
         {
@@ -59,44 +54,19 @@ if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP')) {
 
         public function table_exists($table_id)
         {
-
-            global $wpdb;
             $table_name = $this->get_table_name($table_id);
-            // $query = "SELECT * FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME = '$table_name';";
-            // $result = $this->wpdb->query($query);
-
-            $result = $this->wpdb->query($wpdb->prepare("SELECT * FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE' AND TABLE_NAME = %s", $table_name));
-            $this->wpdb->flush();
-            return $result;
-        }
-
-        public function create_table($table_id, $meta_data)
-        {
-            if (empty($table_id) || intval($table_id) < 0) {
-                return;
+            if (empty($table_name)) {
+                return false;
             }
 
-            /** Get user created columns */
-            $table_columns = $this->helper->get_table_columns($meta_data);
-
-            /** get table schema */
-            $schema = $this->schema->get_schema($table_columns);
-
-            $charset_collate = $this->wpdb->get_charset_collate();
-            require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-
-            $table_name = $this->get_table_name($table_id);
-
-            /** Creating a custom table by table post */
-            $query = "CREATE TABLE IF NOT EXISTS $table_name ($schema) $charset_collate;";
-            dbDelta($query);
-            return true;
+            $result = $this->wpdb->get_var($this->wpdb->prepare('SHOW TABLES LIKE %s', $this->wpdb->esc_like($table_name)));
+            return !empty($result);
         }
 
         /**
-         * Use of this method getting the table columns from the database by table-id
+         * The column names of the table in the database.
          *
-         * @param [integer] $table_id
+         * @param integer $table_id
          * @return array $column_fields
          */
         public function get_table_columns_from_db($table_id)
@@ -112,11 +82,9 @@ if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP')) {
             $table_name_escaped = esc_sql($table_name);
 
             $sql = $this->wpdb->prepare("SHOW COLUMNS FROM %1s", $table_name_escaped);
-            // $sql = $wpdb->prepare("SHOW COLUMNS FROM %s", $table_name);
 
             $results = $this->wpdb->get_results($sql, ARRAY_A);
-            // $results = $this->wpdb->get_results("SHOW COLUMNS FROM $table_name", ARRAY_A);
-            $column_fields = array_column($results, 'Field');
+            $column_fields = array_column((array) $results, 'Field');
             return $column_fields;
         }
 

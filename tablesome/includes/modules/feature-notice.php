@@ -11,11 +11,11 @@ if (!class_exists('\Tablesome\Includes\Modules\Feature_Notice')) {
     {
         public $dismissed_option_name = 'tablesome_feature_notice_dismissed';
 
-        public $version = '1.2';
+        public $version = '1.3';
 
         public $feature_page_url = '';
 
-        public $content = 'Tablesome just got faster';
+        public $content = 'Tables load 11× faster and use 96% less server memory.';
 
         public function init()
         {
@@ -60,7 +60,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Feature_Notice')) {
             $html .= '<img class="tablesome__notice__logo tablesome__notice__logo--small" src="' . TABLESOME_URL . '/assets/images/icon-256x256.jpg" alt="Tablesome Logo">';
             // content
             $html .= '<div class="tablesome__notice__content">';
-            $html .= '<span class="tablesome-font-bold tablesome-mr-1">What\'s new in Tablesome:</span> ' . $this->get_content();
+            $html .= '<span class="tablesome-font-bold tablesome-mr-1">Tablesome ' . esc_html($this->version) . ':</span> ' . $this->get_content();
             $html .= '</div>';
 
             $html .= '<a role="button" class="notice-dismiss tablesome-no-underline" href="' . $url . '"></a>';

@@ -199,8 +199,8 @@ if (!class_exists('\Tablesome\Components\TablesomeDB\Access_Controller')) {
         private function private_view_conditions($table_id, $action)
         {
             $invalid = new \WP_Error('PRIVATE_VIEW_INVALID', __('The saved private view cannot be enforced. Contact the table administrator.', 'tablesome'), ['status' => 403]);
-            $crud = new \Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP();
-            $table_name = $crud->get_table_name($table_id);
+            $catalog = new \Tablesome\Includes\Modules\Myque\TableCatalog();
+            $table_name = $catalog->get_table_name($table_id);
             $mysql = new \Tablesome\Includes\Modules\Myque\Mysql();
             $definitions = $mysql->get_table_columns($table_name);
             $columns = array_column($definitions, 'Field');
@@ -304,8 +304,7 @@ if (!class_exists('\Tablesome\Components\TablesomeDB\Access_Controller')) {
                 return true;
             }
             
-            // Log failed access attempt
-            error_log('Tablesome Security: Email mismatch - User: ' . $user_email . ' vs Record: ' . $record_email);
+            // No log here: this runs for every non-matching row on every render, and both values are email addresses.
             return false;
         }
 

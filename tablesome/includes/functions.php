@@ -2,6 +2,23 @@
 
 use Tablesome\Includes\Modules\Workflow\Workflow_Manager;
 
+if (!function_exists('tablesome_get_link_cell_href')) {
+    /** Resolve a link cell for use in an HTML href attribute. */
+    function tablesome_get_link_cell_href(string $value): string
+    {
+        $value = trim($value);
+        if ($value === '' || preg_match('/[\x00-\x1F\x7F]/', $value) || strpos($value, '\\') !== false) {
+            return '';
+        }
+        if (preg_match('~^[^/?#:\s]+\.[^/?#.:\s]+(?::[0-9]+)?(?:[/?#]|$)~u', $value)) {
+            $value = '//' . $value;
+        } elseif (strpbrk($value[0], '/?#') === false && !preg_match('/^[a-z][a-z0-9+.-]*:/i', $value)) {
+            $value = '/' . $value;
+        }
+        return esc_url($value, array_intersect(wp_allowed_protocols(), ['http', 'https', 'ftp', 'ftps', 'mailto', 'tel', 'sms']));
+    }
+}
+
 if (!function_exists('tablesome_update_last_column_id')) {
     function tablesome_update_last_column_id($table_id, $last_column_id)
     {
@@ -16,28 +33,38 @@ if (!function_exists('tablesome_update_last_column_id')) {
 if (!function_exists('set_tablesome_data')) {
     function set_tablesome_data($table_id, $props)
     {
-        $options = isset($props['options']) ? $props['options'] : [];
-        $editor_state = isset($props['editorState']) ? $props['editorState'] : [];
-        $columns = isset($props['columns']) ? $props['columns'] : [];
-        $rows = isset($props['rows']) ? $props['rows'] : [];
-        $last_column_id = isset($props['meta']['last_column_id']) ? $props['meta']['last_column_id'] : 0;
-
-        // already inserted to db
-        $data = get_tablesome_data($table_id);
-        $update_data = [
-            'editorState' => $editor_state,
-            'options' => $options,
-            'columns' => $columns,
-            'meta' => [
-                'last_column_id' => $last_column_id,
-            ],
-        ];
-
-        $tablesome_data = apply_filters('tablesome_data', $data, $update_data);
+        $tablesome_data = tablesome_prepare_data($table_id, $props);
         update_post_meta($table_id, 'tablesome_data', $tablesome_data);
-
         return $tablesome_data;
     }
+}
+
+function tablesome_prepare_data($table_id, $props)
+{
+    $options = isset($props['options']) ? $props['options'] : [];
+    $editor_state = isset($props['editorState']) ? $props['editorState'] : [];
+    $columns = isset($props['columns']) ? $props['columns'] : [];
+    $last_column_id = isset($props['meta']['last_column_id']) ? $props['meta']['last_column_id'] : 0;
+
+    // already inserted to db
+    $data = get_tablesome_data($table_id);
+    $update_data = [
+        'editorState' => $editor_state,
+        'options' => $options,
+        'columns' => $columns,
+        'meta' => [
+            'last_column_id' => $last_column_id,
+        ],
+    ];
+
+    return apply_filters('tablesome_data', $data, $update_data);
+}
+
+function tablesome_save_prepared_data($table_id, $table_meta)
+{
+    // WordPress also returns false when the stored value already matches.
+    return update_post_meta($table_id, 'tablesome_data', $table_meta) !== false
+        || get_tablesome_data($table_id) === wp_unslash($table_meta);
 }
 
 if (!function_exists('get_tablesome_data')) {
@@ -682,13 +709,15 @@ if (!function_exists('maybe_refresh_access_token_by_integration')) {
             return isset($api_credentials['access_token']) ? $api_credentials['access_token'] : '';
         }
 
-        $connector_domain = tablesome_get_connector_domain($integration);
+        // A recent refresh failed: keep the stored token until the backoff
+        // ends. This also applies to the can_retry path (#2603).
+        if (tablesome_oauth_refresh_backoff_remaining($integration) > 0) {
+            return isset($api_credentials['access_token']) ? $api_credentials['access_token'] : '';
+        }
+
         if ($should_request_refresh_token) {
-            $response = wp_remote_post($connector_domain . "/wp-json/tablesome-connector/v1/oauth/exchange-token?integration=$integration", array(
-                'method' => 'GET',
-                'body' => $api_credentials,
-                'timeout' => 30, // Increased timeout for reliability
-            ));
+            $refresh_token = isset($api_credentials['refresh_token']) ? $api_credentials['refresh_token'] : '';
+            $response = tablesome_connector_exchange_token($integration, $refresh_token);
 
             $new_api_credentials = json_decode(wp_remote_retrieve_body($response), true);
             $response_code = wp_remote_retrieve_response_code($response);
@@ -732,11 +761,172 @@ if (!function_exists('maybe_refresh_access_token_by_integration')) {
                 tablesome_clear_oauth_error($integration);
             }
             
-            // if error occurs, use old credentials. It avoids throwing undefined index errors.
-            $new_api_credentials = $is_error ? $api_credentials : $new_api_credentials;
-            $result = $api_credentials_handler->set_api_credentials($integration, $new_api_credentials);
+            // On failure keep the stored credentials untouched. Writing them
+            // back would stamp token_updated_utc and make an expired token
+            // look valid (#2603).
+            if ($is_error) {
+                tablesome_record_oauth_refresh_failure($integration);
+                return isset($api_credentials['access_token']) ? $api_credentials['access_token'] : '';
+            }
+            $result = tablesome_store_refreshed_api_credentials($integration, $new_api_credentials);
             return isset($result['access_token']) ? $result['access_token'] : '';
         }
+    }
+}
+
+if (!function_exists('tablesome_connector_exchange_token')) {
+    /**
+     * Ask the Tablesome Connector to refresh an access token.
+     *
+     * The refresh token goes in a POST body so it stays out of URLs and
+     * access logs. Only the refresh token is sent: the connector needs
+     * nothing else.
+     *
+     * Connectors older than 0.4.0 route this endpoint for GET only and answer
+     * a POST with 404/405 and the REST error code `rest_no_route`. Only that
+     * reply falls back to GET. The fact is cached briefly so each refresh
+     * does not send a failing POST first, and POST is tried again after the
+     * cache expires. Any other failure is returned as is.
+     *
+     * @param string $integration Integration name.
+     * @param string $refresh_token Stored refresh token.
+     * @return array|\WP_Error The wp_remote_* response.
+     */
+    function tablesome_connector_exchange_token($integration, $refresh_token)
+    {
+        $endpoint = add_query_arg(
+            'integration',
+            rawurlencode($integration),
+            tablesome_get_connector_domain($integration) . '/wp-json/tablesome-connector/v1/oauth/exchange-token'
+        );
+        $get_only_key = 'tablesome_connector_get_only_' . md5(tablesome_get_connector_domain($integration));
+
+        if (!get_transient($get_only_key)) {
+            $response = wp_remote_post($endpoint, array(
+                'method' => 'POST',
+                'body' => array('refresh_token' => (string) $refresh_token),
+                'timeout' => 30,
+            ));
+
+            if (!tablesome_connector_reply_is_no_route($response)) {
+                return $response;
+            }
+
+            set_transient($get_only_key, 1, HOUR_IN_SECONDS);
+        }
+
+        return wp_remote_get(
+            add_query_arg('refresh_token', rawurlencode((string) $refresh_token), $endpoint),
+            array('timeout' => 30)
+        );
+    }
+}
+
+if (!function_exists('tablesome_connector_reply_is_no_route')) {
+    /**
+     * True only for the WordPress REST "no route for this method" reply.
+     *
+     * @param array|\WP_Error $response wp_remote_* response.
+     * @return bool
+     */
+    function tablesome_connector_reply_is_no_route($response)
+    {
+        if (is_wp_error($response)) {
+            return false;
+        }
+        if (!in_array((int) wp_remote_retrieve_response_code($response), array(404, 405), true)) {
+            return false;
+        }
+        $body = json_decode(wp_remote_retrieve_body($response), true);
+
+        return is_array($body) && isset($body['code']) && $body['code'] === 'rest_no_route';
+    }
+}
+
+if (!function_exists('tablesome_store_refreshed_api_credentials')) {
+    /**
+     * Store a successful refresh reply. Providers may omit the refresh token
+     * (or send it empty); keep the stored one then, and store a rotated one.
+     *
+     * @param string $integration Integration name.
+     * @param array $reply Connector reply with a non-empty access_token.
+     * @return array Stored credentials.
+     */
+    function tablesome_store_refreshed_api_credentials($integration, $reply)
+    {
+        if (empty($reply['refresh_token'])) {
+            unset($reply['refresh_token']);
+        }
+        $handler = new Tablesome\Includes\Modules\API_Credentials_Handler();
+
+        return $handler->set_api_credentials($integration, $reply);
+    }
+}
+
+if (!function_exists('tablesome_oauth_refresh_backoff_key')) {
+    /*
+     * Refresh backoff (#2603). After a failed token refresh, no refresh is
+     * attempted for this integration and connector until the backoff ends.
+     * Consecutive failures wait 1, 2, 4 and 8 minutes, then 15 minutes (cap).
+     * A successful refresh or a reconnect (new tokens saved) clears it.
+     *
+     * Option tablesome_oauth_refresh_backoff:
+     * [ "<integration>|<md5(connector domain)>" => ['failures' => int, 'until' => unix time] ]
+     */
+    define('TABLESOME_OAUTH_REFRESH_BACKOFF_BASE', 60);
+    define('TABLESOME_OAUTH_REFRESH_BACKOFF_CAP', 15 * 60);
+
+    function tablesome_oauth_refresh_backoff_key($integration)
+    {
+        return $integration . '|' . md5(tablesome_get_connector_domain($integration));
+    }
+
+    /**
+     * @param int $failures Consecutive failures, 1 or more.
+     * @return int Seconds to wait.
+     */
+    function tablesome_oauth_refresh_backoff_delay($failures)
+    {
+        $exponent = min(max((int) $failures, 1) - 1, 10);
+        return (int) min(TABLESOME_OAUTH_REFRESH_BACKOFF_BASE * pow(2, $exponent), TABLESOME_OAUTH_REFRESH_BACKOFF_CAP);
+    }
+
+    /**
+     * @param string $integration Integration name.
+     * @return int Seconds until the next refresh may be attempted; 0 when none is pending.
+     */
+    function tablesome_oauth_refresh_backoff_remaining($integration)
+    {
+        $state = get_option('tablesome_oauth_refresh_backoff', array());
+        $key = tablesome_oauth_refresh_backoff_key($integration);
+        if (!is_array($state) || empty($state[$key]['until'])) {
+            return 0;
+        }
+        return max(0, (int) $state[$key]['until'] - time());
+    }
+
+    function tablesome_record_oauth_refresh_failure($integration)
+    {
+        $state = get_option('tablesome_oauth_refresh_backoff', array());
+        $state = is_array($state) ? $state : array();
+        $key = tablesome_oauth_refresh_backoff_key($integration);
+        $failures = (isset($state[$key]['failures']) ? (int) $state[$key]['failures'] : 0) + 1;
+        $state[$key] = array(
+            'failures' => $failures,
+            'until' => time() + tablesome_oauth_refresh_backoff_delay($failures),
+        );
+        update_option('tablesome_oauth_refresh_backoff', $state, false);
+    }
+
+    function tablesome_clear_oauth_refresh_backoff($integration)
+    {
+        $state = get_option('tablesome_oauth_refresh_backoff', array());
+        $key = tablesome_oauth_refresh_backoff_key($integration);
+        if (!is_array($state) || !isset($state[$key])) {
+            return;
+        }
+        unset($state[$key]);
+        update_option('tablesome_oauth_refresh_backoff', $state, false);
     }
 }
 

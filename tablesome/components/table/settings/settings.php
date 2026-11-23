@@ -26,13 +26,17 @@ if ( !class_exists( '\\Tablesome\\Components\\Table\\Settings\\Settings' ) ) {
         }
 
         public static function get_fields_defaults( $section ) {
-            $config = self::get_config();
-            $defaults = [];
-            if ( !isset( $config[$section] ) ) {
-                // error_log($section . ' not found in existing config ');
-                return $defaults;
+            if ( $section === 'style' ) {
+                new Style();
+                $fields = Style::get_fields( false );
+            } elseif ( $section === 'display' ) {
+                new Display();
+                $fields = Display::get_fields();
+            } else {
+                return [];
             }
-            foreach ( $config[$section]["field"] as $field_key => $field ) {
+            $defaults = [];
+            foreach ( $fields as $field ) {
                 if ( !isset( $field["default"] ) ) {
                     // error_log($field["id"] . ' doesn\'t have a default value ');
                     continue;

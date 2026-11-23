@@ -12,13 +12,17 @@ if (!class_exists('\Tablesome\Components\CellTypes\Email')) {
 
         public function get_email_data($cell)
         {
-            if ($cell['type'] != 'email' || empty(trim($cell['value']))) {
+            if ($cell['type'] !== 'email') {
                 return $cell;
             }
 
-            $cell["html"] = esc_html($cell['value']);
-            if (filter_var(trim($cell['value']), FILTER_VALIDATE_EMAIL)) {
-                $cell["html"] = '<a href="' . esc_url('mailto:' . $cell['value'] . '?subject=Feedback&body=Message') . '">' . esc_html($cell['value']) . '</a>';
+            $value = is_string($cell['value'] ?? null) ? $cell['value'] : '';
+            $email = trim($value);
+            $cell['html'] = esc_html($value);
+            if (filter_var($email, FILTER_VALIDATE_EMAIL) && sanitize_email($email) === $email) {
+                [$local, $domain] = explode('@', $email, 2);
+                $address = rawurlencode($local) . '@' . rawurlencode($domain);
+                $cell['html'] = '<a href="' . esc_url('mailto:' . $address . '?subject=Feedback&body=Message') . '">' . $cell['html'] . '</a>';
             }
 
             return $cell;

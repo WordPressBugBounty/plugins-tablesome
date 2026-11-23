@@ -32,7 +32,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Event_Log\Event_Log')) {
 
         public function get_db_table_instance()
         {
-            $table = new \Tablesome_Event_Log();
+            $table = new Event_Log_Store();
             if (!$table->exists()) {
                 $table->install();
             }
@@ -48,9 +48,8 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Event_Log\Event_Log')) {
         public function add_log($collection)
         {
             $log_data = $this->get_log_data($collection);
-            $query = new \Tablesome_Event_Log_Table_Query();
-            $result = $query->add_item($log_data);
-            return $result;
+            $store = new Event_Log_Store();
+            return $store->add_item($log_data);
         }
 
         private function get_log_data($collection)
@@ -80,7 +79,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Event_Log\Event_Log')) {
         {
             $timestamp = current_time('timestamp');
             $datetime = date('Y-m-d H:i:s', $timestamp);
-            $user_agent = isset($_SERVER['HTTP_USER_AGENT']) ? $_SERVER['HTTP_USER_AGENT'] : '';
+            $user_agent = isset($_SERVER['HTTP_USER_AGENT']) ? wp_unslash($_SERVER['HTTP_USER_AGENT']) : '';
 
             return array(
                 'user_id' => self::$current_user_id,

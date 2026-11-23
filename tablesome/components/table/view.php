@@ -35,7 +35,8 @@ if (!class_exists('\Tablesome\Components\Table\View')) {
              *  If you use the ID in any js related method it will cause a problem for multiple instances.
              *  Discussion Refer Link: https://github.com/essekia/tablesome/pull/536#discussion_r657837968
              */
-            $html .= '<div id="tablesome__container" data-table-id="' . esc_attr($table_id) . '" class="tablesome__container tablesome__container--' . esc_attr($table_id) . '  tablesome__container--' . esc_attr($container_classes) . '" data-exclude-column-ids="' . esc_attr($exclude_column_ids) . '" data-page-limit="' . esc_attr($page_limit) . '">';
+            $window_id = $this->collection['shortcode_window']['id'] ?? '';
+            $html .= '<div id="tablesome__container" data-table-id="' . esc_attr($table_id) . '" class="tablesome__container tablesome__container--' . esc_attr($table_id) . '  tablesome__container--' . esc_attr($container_classes) . '" data-exclude-column-ids="' . esc_attr($exclude_column_ids) . '" data-page-limit="' . esc_attr($page_limit) . '" data-tablesome-window="' . esc_attr($window_id) . '">';
             $html .= $this->get_skeleton();
             // $html .= $this->get_filter_button_and_search($table_mode);
             // $html .= '<div class="tablesome__table--wrapper">';

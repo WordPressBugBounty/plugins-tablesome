@@ -110,8 +110,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Store_All_Forms_Entries')
 
         public function create_table()
         {
-            $table = new \Tablesome\Includes\Core\Table();
-
             $post_data = array(
                 'post_title' => $this->form_title,
                 'post_type' => TABLESOME_CPT,

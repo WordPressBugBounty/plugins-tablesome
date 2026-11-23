@@ -20,11 +20,6 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Myque')) {
             return $this->mysql->create_table($table_name, $columns);
         }
 
-        public function set_schema()
-        {
-            $this->mysql->set_schema();
-        }
-
         public function get_row_count($table_id)
         {
             return $this->mysql->get_row_count($table_id);
@@ -65,6 +60,11 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Myque')) {
             return $results;
         }
 
+        public function get_rows_page($args)
+        {
+            return $this->mysql->get_rows_page($args);
+        }
+
         public function get_row($record_id, $args)
         {
             return $this->mysql->get_row($record_id, $args);
@@ -74,6 +74,36 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Myque')) {
         //     $results = $this->doctrine->get_rows($args);
         //     return $results;
         // }
+
+        public function ensure_table($table_id, array $table_meta = array(), array $requests = array())
+        {
+            return $this->mysql->ensure_table($table_id, $table_meta, $requests);
+        }
+
+        public function reset_retained_columns($table_id, array $table_meta, array $columns_deleted)
+        {
+            return $this->mysql->reset_retained_columns($table_id, $table_meta, $columns_deleted);
+        }
+
+        public function drop_unused_columns($table_id, array $table_meta, array $columns_deleted)
+        {
+            return $this->mysql->drop_unused_columns($table_id, $table_meta, $columns_deleted);
+        }
+
+        public function delete_record($table_name, $record_id)
+        {
+            return $this->mysql->delete_record($table_name, $record_id);
+        }
+
+        public function update_record_by_id($table_name, $record_id, array $data)
+        {
+            return $this->mysql->update_record_by_id($table_name, $record_id, $data);
+        }
+
+        public function duplicate_table_storage($source_table_id, $destination_table_id)
+        {
+            return $this->mysql->duplicate_table_storage($source_table_id, $destination_table_id);
+        }
 
         public function delete_table($table_id)
         {

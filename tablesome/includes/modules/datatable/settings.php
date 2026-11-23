@@ -12,7 +12,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Settings')) {
         {
         }
 
-        public function save($params)
+        public function prepare($params)
         {
 
             // error_log('save_table_settings() $params : ' . print_r($params, true));
@@ -29,12 +29,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Settings')) {
             // Filter out global-only settings from display options before saving
             $filtered_display = $this->filter_global_only_settings($params['display']);
 
-            // Workflows can create users with any role, so only Admin User can change the triggers
-            if ($this->is_admin_user()) {
-                set_tablesome_table_triggers($params['table_id'], $params['triggers']);
-            }
-
-            set_tablesome_data($params['table_id'],
+            return tablesome_prepare_data($params['table_id'],
                 array(
                     'editorState' => $params['editorState'],
                     'options' => array(
@@ -49,16 +44,19 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Settings')) {
                     ),
                 )
             );
+        }
 
-            $meta_data = get_tablesome_data($params['table_id']);
+        public function save_triggers($params)
+        {
+            // Workflows can create users with any role.
+            if (!$this->is_admin_user()) {
+                return true;
+            }
 
-            $response = array(
-                'table_id' => $params['table_id'],
-                'table_meta' => $meta_data,
-                'status' => 'success',
-            );
-
-            return $response;
+            $table_id = $params['table_id'];
+            $triggers = $params['triggers'];
+            set_tablesome_table_triggers($table_id, $triggers);
+            return \get_post_meta($table_id, 'tablesome_table_triggers', true) === \wp_unslash($triggers);
         }
 
         public function is_admin_user()

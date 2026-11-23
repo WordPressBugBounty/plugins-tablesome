@@ -7,16 +7,18 @@ if (!class_exists('\Tablesome\Includes\Modules\Migrate_Old_Crud_Data_To_Tablesom
     {
 
         public $datatable;
+        public $myque;
 
         public function __construct()
         {
             $this->datatable = new \Tablesome\Includes\Modules\Datatable\Datatable();
+            $this->myque = new \Tablesome\Includes\Modules\Myque\Myque();
         }
         public function run()
         {
 
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
-            $crud = new \Tablesome\Includes\Db\CRUD();
+            $legacy_records = new \Tablesome\Includes\Update\Legacy_Records_Store();
 
             /** Get all tablesome posts including trash posts */
             $tables = get_posts(array(
@@ -62,7 +64,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Migrate_Old_Crud_Data_To_Tablesom
                 $db_table = $tablesome_db->create_table_instance($table->ID, $meta_data);
 
                 /*** Get all records from DB({wp_prefix}_tablesome_records) */
-                $rows = $crud->get_all_rows($table->ID, array()); /*** Continue the loop if the rows is empty */
+                $rows = $legacy_records->get_all_rows($table->ID); /*** Continue the loop if the rows is empty */
                 $old_table_rows_count = count($rows);
                 error_log('[Existing Table Records count] : ' . $old_table_rows_count);
 
@@ -84,7 +86,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Migrate_Old_Crud_Data_To_Tablesom
 
                 if ($should_truncate_the_new_table) {
                     error_log('***  Table Truncated ***');
-                    $db_table->truncate();
+                    $this->myque->empty_the_table($table->ID);
                 }
                 $records_inserted_count = 0;
 
@@ -176,7 +178,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Migrate_Old_Crud_Data_To_Tablesom
                         if (!empty($record_id)) {
 
                             $update = $wpdb->update(
-                                $db_table->table_name,
+                                $wpdb->prefix . $db_table->name,
                                 $data,
                                 array(
                                     'rank_order' => $rank_order,
@@ -190,7 +192,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Migrate_Old_Crud_Data_To_Tablesom
                             $where_clause[$db_column_name] = $cell_data_value;
 
                             $update = $wpdb->update(
-                                $db_table->table_name,
+                                $wpdb->prefix . $db_table->name,
                                 $data,
                                 $where_clause,
                                 array('%s', '%s'),

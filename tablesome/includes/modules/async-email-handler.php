@@ -250,12 +250,8 @@ if (!class_exists('\Tablesome\Includes\Modules\Async_Email_Handler')) {
 
                 if ($action_id && is_numeric($action_id) && $action_id > 0) {
                     if (defined('WP_DEBUG') && WP_DEBUG) {
-                        $to = is_array($email_args['to']) ? implode(', ', $email_args['to']) : $email_args['to'];
-                        error_log(sprintf(
-                            'Tablesome: Email queued via Action Scheduler (ID: %d, To: %s)',
-                            $action_id,
-                            $to
-                        ));
+                        // Debug logs stay free of recipient addresses (personal data).
+                        error_log(sprintf('Tablesome: Email queued via Action Scheduler (ID: %d)', $action_id));
                     }
                     return $action_id;
                 }
@@ -299,8 +295,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Async_Email_Handler')) {
 
                 if ($scheduled !== false) {
                     if (defined('WP_DEBUG') && WP_DEBUG) {
-                        $to = is_array($email_args['to']) ? implode(', ', $email_args['to']) : $email_args['to'];
-                        error_log(sprintf('Tablesome: Email queued via WP Cron (Key: %s, To: %s)', $email_key, $to));
+                        error_log(sprintf('Tablesome: Email queued via WP Cron (Key: %s)', $email_key));
                     }
 
                     // Spawn cron if needed
@@ -386,15 +381,15 @@ if (!class_exists('\Tablesome\Includes\Modules\Async_Email_Handler')) {
                 return;
             }
 
-            $to = is_array($email_args['to']) ? implode(', ', $email_args['to']) : $email_args['to'];
+            $recipients = is_array($email_args['to']) ? count($email_args['to']) : count(array_filter(array_map('trim', explode(',', (string) $email_args['to']))));
             $status = $result ? 'SUCCESS' : 'FAILED';
 
+            // Recipient addresses and subjects are personal data: log only the count.
             error_log(sprintf(
-                'Tablesome Async Email [%s]: %s - To: %s, Subject: %s',
+                'Tablesome Async Email [%s]: %s - Recipients: %d',
                 $method,
                 $status,
-                $to,
-                $email_args['subject']
+                $recipients
             ));
         }
 

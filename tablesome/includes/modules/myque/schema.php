@@ -1,12 +1,12 @@
 <?php
 
-namespace Tablesome\Includes\Lib\Table_Crud_WP;
+namespace Tablesome\Includes\Modules\Myque;
 
 if (!defined('ABSPATH')) {
     exit;
 } // Exit if accessed directly
 
-if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Schema')) {
+if (!class_exists('\Tablesome\Includes\Modules\Myque\Schema')) {
     class Schema
     {
         public function get_schema($table_columns)

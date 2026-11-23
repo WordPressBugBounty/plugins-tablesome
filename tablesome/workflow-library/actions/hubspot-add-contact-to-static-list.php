@@ -74,7 +74,6 @@ if ( !class_exists( '\\Tablesome\\Workflow_Library\\Actions\\Hubspot_Add_Contact
                 }
                 $properties[$field['destination_field']['id']] = $property_value;
             }
-            error_log( 'contact properties : ' . print_r( $properties, true ) );
             return $properties;
         }
 

@@ -5,8 +5,8 @@ Plugin Name: Tablesome
 Plugin URI: https://tablesomewp.com/
 Description: Powerful Tables + Form Automations. Save, Edit, Display (frontend) & Export Form entries, integrate with Notion, Redirection for Forms. Supports Contact Form 7, WPForms, Gravity Forms, Fluent, Elementor and more
 Author: Pauple
-Version: 1.2.16
-Requires PHP: 7.2
+Version: 1.3.0
+Requires PHP: 7.4
 Author URI: http://pauple.com
 Network: False
 Text Domain: tablesome
@@ -47,7 +47,7 @@ if (function_exists('tablesome_fs')) {
             {
 
                 $constants = [
-                    'TABLESOME_VERSION' => '1.2.16',
+                    'TABLESOME_VERSION' => '1.3.0',
                     'TABLESOME_DOMAIN' => 'tablesome',
                     'TABLESOME_CPT' => 'tablesome_cpt',
                     'TABLESOME__FILE__' => __FILE__,
@@ -96,7 +96,7 @@ if (function_exists('tablesome_fs')) {
 
             public static function tablesome_activation()
             {
-                if (!version_compare(PHP_VERSION, '7.2', '>=')) {
+                if (!version_compare(PHP_VERSION, '7.4', '>=')) {
                     add_action('admin_notices', [self::$instance, 'tablesome_fail_php_version']);
                 } elseif (!version_compare(get_bloginfo('version'), '4.5', '>=')) {
                     add_action('admin_notices', [self::$instance, 'tablesome_fail_wp_version']);
@@ -119,7 +119,7 @@ if (function_exists('tablesome_fs')) {
             public function tablesome_fail_php_version()
             {
                 /* translators: %s: PHP version */
-                $message = sprintf(esc_html__('Tablesome requires PHP version %s+, plugin is currently NOT ACTIVE.', 'tablesome'), '7.2');
+                $message = sprintf(esc_html__('Tablesome requires PHP version %s+, plugin is currently NOT ACTIVE.', 'tablesome'), '7.4');
                 $html_message = sprintf('<div class="error">%s</div>', wpautop($message));
                 echo wp_kses_post($html_message);
             }

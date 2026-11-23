@@ -64,9 +64,15 @@ if (!class_exists('\Tablesome\Includes\Ajax_Handler')) {
             /** Get table table-data from ajax request. And decode the table-data.*/
             $data = isset($_REQUEST['table_data']) ? json_decode(stripslashes($_REQUEST['table_data']), true) : [];
 
-            $table = new \Tablesome\Includes\Core\Table();
             $getter = new \Tablesome\Includes\Ajax\Getter();
             $props = $getter->get_tablesome_storing_data_props_from_ajax($data);
+            $valid_links = (new \Tablesome\Includes\Modules\Myque\Helper())->validate_record_links($props['columns'], [
+                $props['records_updated'], $props['records_inserted'],
+            ], false);
+            if (is_wp_error($valid_links)) {
+                wp_send_json_error(['message' => $valid_links->get_error_message(), 'code' => $valid_links->get_error_code()], 400);
+                return;
+            }
             $post_title = isset($props['post_title']) && !empty($props['post_title']) ? $props['post_title'] : '';
             $post_data = array(
                 'post_title' => $post_title,
@@ -76,10 +82,59 @@ if (!class_exists('\Tablesome\Includes\Ajax_Handler')) {
             );
 
             $post_id = $this->datatable->post->save($props['post_id'], $post_data);
+            if (empty($post_id)) {
+                wp_send_json_error(array(
+                    'message' => 'Could not save the table post.',
+                    'code' => 'table_post_save_failed',
+                ), 500);
+                wp_die();
+            }
 
-            $table->set_table_meta_data($post_id, $props);
+            $table_meta = tablesome_prepare_data($post_id, $props);
+            $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
+            $table = $tablesome_db->create_table_instance($post_id, $table_meta, ['defer_drops' => true]);
+            if (!$table->ok) {
+                wp_send_json_error(array(
+                    'message' => 'Could not prepare the table storage schema.',
+                    'code' => 'schema_ensure_failed',
+                    'data' => ['table_id' => (int) $post_id],
+                ), 500);
+                wp_die();
+            }
 
-            $edit_page_url = $table->get_edit_table_url($post_id);
+            if (!tablesome_save_prepared_data($post_id, $table_meta)) {
+                wp_send_json_error([
+                    'message' => 'Could not save the table metadata.',
+                    'code' => 'table_metadata_save_failed',
+                    'data' => ['table_id' => (int) $post_id],
+                ], 500);
+            }
+
+            // Canonical row pipeline (same as REST): Datatable::run_crud via Myque.
+            $crud_params = array(
+                'table_id' => $post_id,
+                'table_name' => $table->name,
+                'meta_data' => $table_meta,
+                'mode' => 'editor',
+                'origin_location' => 'backend',
+                'records_inserted' => isset($props['records_inserted']) ? $props['records_inserted'] : array(),
+                'records_updated' => isset($props['records_updated']) ? $props['records_updated'] : array(),
+                'records_deleted' => isset($props['records_deleted']) ? $props['records_deleted'] : array(),
+                'finish_schema_save' => true,
+                'columns_deleted' => $props['columns_deleted'] ?? [],
+                'columns_duplicated' => isset($props['columns_duplicated']) ? $props['columns_duplicated'] : array(),
+            );
+            $crud_result = $this->datatable->run_crud($crud_params);
+            if (\is_wp_error($crud_result)) {
+                wp_send_json_error(array(
+                    'message' => $crud_result->get_error_message(),
+                    'code' => $crud_result->get_error_code(),
+                    'data' => $crud_result->get_error_data(),
+                ), 500);
+                wp_die();
+            }
+
+            $edit_page_url = get_tablesome_table_edit_url($post_id);
 
             $response_message = isset($props["post_action"]) && !empty($props["post_action"]) && $props['post_action'] == 'add' ? 'Table Created' : 'Table Updated';
 

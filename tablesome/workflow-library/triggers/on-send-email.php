@@ -57,6 +57,12 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\On_Send_Email')) {
             foreach ($posted_data as $key => $value) {
                 // $post_fields = $this->get_post_fields();
 
+                // `embeds` (WordPress 6.9+) lists files embedded in the mail. Like `headers`, it is
+                // delivery data, not a value to log.
+                if ('embeds' === $key) {
+                    continue;
+                }
+
                 if ($key != 'headers') {
                     $field = $this->get_field_by_id($key);
                     $field_type = isset($field['field_type']) ? $field['field_type'] : 'text';
@@ -78,11 +84,17 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\On_Send_Email')) {
                     }
 
                     if ("attachments" === $key) {
-                        $value = $this->get_attachment_links($value);
+                        $value = $this->get_attachment_summary($value);
                     }
 
                     if ("to" === $key && is_array($value)) {
                         $value = implode(", ", $value);
+                    }
+
+                    // A cell holds one value. Skip other array or object arguments so that
+                    // auto-detect does not add a column that stores "Array".
+                    if (!is_scalar($value) && null !== $value) {
+                        continue;
                     }
 
                     $data[$key] = array(
@@ -104,22 +116,49 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\On_Send_Email')) {
             return $posted_data;
         }
 
-        private function get_attachment_links($attachments)
+        /**
+         * Summarise mail attachments for the Email Logs row.
+         *
+         * Security (#2520): mail attachments are often private files, such as form uploads kept
+         * in a deny-all folder or generated invoices. Never copy them into the uploads directory
+         * or the media library. The log records each file's name, MIME type and size as text.
+         */
+        private function get_attachment_summary($attachments)
         {
             if (empty($attachments)) {
                 return "";
             }
 
-            $links = "";
-            foreach ($attachments as $link) {
-                $is_file_exist = file_exists($link);
-                $filename = basename($link);
-                $attachment_id = $this->upload_file_from_path($link);
-                $attachment_link = wp_get_attachment_url($attachment_id);
-                $links .= '<p><a href="' . $attachment_link . '">' . $filename . '<a></p>';
+            if (!is_array($attachments)) {
+                // wp_mail also accepts a newline-separated string of paths.
+                $attachments = explode("\n", str_replace("\r\n", "\n", (string) $attachments));
             }
-            return $links;
+
+            $summary = "";
+            foreach ($attachments as $key => $path) {
+                if (!is_string($path) || '' === trim($path)) {
+                    continue;
+                }
+                $path = trim($path);
+                // A string key is the attachment name that wp_mail shows to the recipient.
+                $filename = is_string($key) && '' !== $key ? $key : basename($path);
+
+                $details = array();
+                $filetype = wp_check_filetype($filename);
+                if (!empty($filetype['type'])) {
+                    $details[] = $filetype['type'];
+                }
+                $size = is_file($path) ? @filesize($path) : false;
+                if (false !== $size) {
+                    $details[] = size_format($size);
+                }
+
+                $label = empty($details) ? $filename : $filename . ' (' . implode(', ', $details) . ')';
+                $summary .= '<p>' . esc_html($label) . '</p>';
+            }
+            return $summary;
         }
+
         public function get_field_by_id($id)
         {
             $fields = $this->get_post_fields();
@@ -167,116 +206,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\On_Send_Email')) {
         {
 
             return true;
-        }
-
-        public function upload_file_from_path($file, $title = null)
-        {
-            // Security: Validate that source file exists and is readable
-            if (!file_exists($file) || !is_readable($file)) {
-                error_log('Tablesome Email: Source file not accessible: ' . $file);
-                return 0;
-            }
-            
-            $filename = basename($file);
-            
-            // Security: Define allowed file extensions and MIME types
-            $allowed_extensions = array(
-                // Images
-                'jpg', 'jpeg', 'jpe', 'gif', 'png', 'bmp', 'tiff', 'tif', 'ico', 'webp',
-                // Safe documents
-                'pdf', 'doc', 'docx', 'txt', 'csv', 'xls', 'xlsx', 'ppt', 'pptx',
-                // Video
-                'mp4', 'mov', 'wmv', 'avi', 'mpg', 'mpeg', 'ogv', '3gp', '3g2',
-                // Audio
-                'mp3', 'ogg', 'wav', 'm4a',
-                // Archives
-                'zip', 'rar', '7z', 'tar', 'gz'
-            );
-            
-            $allowed_mime_types = array(
-                // Images
-                'image/jpeg', 'image/gif', 'image/png', 'image/bmp', 'image/tiff', 'image/x-icon', 'image/webp',
-                // Documents
-                'application/pdf', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                'text/plain', 'text/csv',
-                'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'application/vnd.ms-powerpoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-                // Video
-                'video/mp4', 'video/quicktime', 'video/x-ms-wmv', 'video/avi', 'video/mpeg', 'video/ogg', 'video/3gpp', 'video/3gpp2',
-                // Audio
-                'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4',
-                // Archives
-                'application/zip', 'application/x-rar-compressed', 'application/x-7z-compressed', 'application/x-tar', 'application/gzip'
-            );
-            
-            // Security: Validate file type from filename BEFORE copying
-            $wp_filetype_pre = wp_check_filetype($filename, null);
-            if ($wp_filetype_pre['type'] === false || empty($wp_filetype_pre['ext'])) {
-                error_log('Tablesome Email: Invalid file type from filename: ' . $filename);
-                return 0;
-            }
-            
-            // Security: Check if extension is in allowed list
-            if (!in_array(strtolower($wp_filetype_pre['ext']), $allowed_extensions, true)) {
-                error_log('Tablesome Email: File extension not allowed: ' . $wp_filetype_pre['ext']);
-                return 0;
-            }
-            
-            $media_dir = wp_upload_dir();
-            $time_now = time();
-            $safe_filename = sanitize_file_name($filename);
-            $dest_file = $media_dir['path'] . '/' . $time_now . '-' . $safe_filename;
-            
-            // Copy the file to destination
-            if (!copy($file, $dest_file)) {
-                error_log('Tablesome Email: Failed to copy file: ' . $file);
-                return 0;
-            }
-            
-            // Security: Validate actual file content after copying
-            $wp_filetype = wp_check_filetype_and_ext($dest_file, $safe_filename, null);
-            
-            // If validation fails, delete the file immediately
-            if ($wp_filetype['type'] === false || 
-                empty($wp_filetype['ext']) || 
-                !in_array(strtolower($wp_filetype['ext']), $allowed_extensions, true) ||
-                !in_array($wp_filetype['type'], $allowed_mime_types, true)) {
-                
-                @unlink($dest_file);
-                error_log('Tablesome Email: File content validation failed, file deleted: ' . $safe_filename);
-                return 0;
-            }
-            
-            // Create attachment with validated file type
-            $attachment = array(
-                'post_mime_type' => $wp_filetype['type'],
-                'post_title' => sanitize_file_name(pathinfo($safe_filename, PATHINFO_FILENAME)),
-                'post_content' => '',
-                'post_status' => 'inherit',
-            );
-            
-            $attachment_id = wp_insert_attachment($attachment, $dest_file);
-            
-            // If attachment creation fails, clean up the file
-            // wp_insert_attachment can return int|WP_Error but PHPStan stubs only show int
-            /** @phpstan-ignore-next-line */
-            if (is_wp_error($attachment_id)) {
-                @unlink($dest_file);
-                error_log('Tablesome Email: Attachment creation error: ' . $attachment_id->get_error_message());
-                return 0;
-            }
-            
-            if (!$attachment_id) {
-                @unlink($dest_file);
-                error_log('Tablesome Email: Failed to create attachment');
-                return 0;
-            }
-            
-            require_once ABSPATH . 'wp-admin/includes/image.php';
-            $attachment_metadata = wp_generate_attachment_metadata($attachment_id, $dest_file);
-            wp_update_attachment_metadata($attachment_id, $attachment_metadata);
-            
-            return (int) $attachment_id;
         }
 
     } // END class

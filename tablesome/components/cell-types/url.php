@@ -13,24 +13,17 @@ if (!class_exists('\Tablesome\Components\CellTypes\URL')) {
 
         public function get_url_data($cell)
         {
-            if ($cell['type'] != 'url' || empty(trim($cell['value']))) {
+            if ($cell['type'] !== 'url') {
                 return $cell;
             }
 
-            // Check if URL has a scheme - if not, prepend // for protocol-relative URL
-            // Simple string check is fast and works with IDN URLs, unusual schemes, etc.
-            // esc_url() provides proper XSS protection for HTML output
-            $has_scheme = (strpos($cell['value'], '://') !== false);
-            // Don't prepend // for dangerous protocols (let esc_url handle them directly)
-            $dangerous_protocol = preg_match('/^(javascript|data|vbscript):/i', $cell['value']);
-            $raw_link = ($has_scheme || $dangerous_protocol) ? $cell['value'] : '//' . $cell['value'];
-            $link = esc_url($raw_link);
+            $value = is_string($cell['value'] ?? null) ? $cell['value'] : '';
+            $label = $cell['linkText'] ?? '';
+            $link = tablesome_get_link_cell_href($value);
+            $link_text = esc_html(url_shorten(is_string($label) && $label !== '' ? $label : $value, 40));
 
-            $link_text = isset($cell['linkText']) && !empty($cell['linkText']) ? $cell['linkText'] : $cell['value'];
-            $link_text = url_shorten($link_text, $length = 40);
-            $link_text = esc_html($link_text);
-
-            $cell["html"] = '<a class="tablesome__url" href="' . $link . '" target="_blank">' . $link_text . '</a>';
+            $cell['html'] = $link === '' ? $link_text
+                : '<a class="tablesome__url" href="' . $link . '" target="_blank" rel="noopener">' . $link_text . '</a>';
 
             return $cell;
         }

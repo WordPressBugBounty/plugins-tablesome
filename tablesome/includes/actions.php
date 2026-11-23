@@ -44,8 +44,6 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             add_action( 'admin_menu', [$this, 'add_system_info_menu'], 11 );
             add_action( 'admin_menu', [$this, 'add_external_links_as_a_submenus'], 11 );
             add_action( 'admin_menu', [$this, 'add_event_log_menu'] );
-            // TODO: Remove the get_tables_count_collection method when tablesomeDB release after
-            // add_action('admin_init', [$this, 'get_tables_count_collection']);
             add_action( 'admin_init', array($this, 'admin_init_hook') );
             add_action( 'admin_init', [new \Tablesome\Includes\Modules\Review_Notification(), 'init'] );
             add_action( 'admin_init', [new \Tablesome\Includes\Modules\Feature_Notice(), 'init'] );
@@ -70,11 +68,8 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                 if ( get_post_type( $postId ) !== TABLESOME_CPT ) {
                     return;
                 }
-                // $table = new \Tablesome\Includes\Core\Table();
-                // $table->delete_records_by_table_id($postId);
                 $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
-                $table = $tablesome_db->create_table_instance( $postId );
-                $table->drop( $table );
+                $tablesome_db->delete_table( $postId );
             } );
             new \Tablesome\Includes\Settings\Settings();
             $this->cron = new \Tablesome\Includes\Cron();
@@ -803,7 +798,9 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             }
             // error_log('table_id: ' . $table_id);
             $enqueue_data = array();
-            $enqueue_data['triggers'] = get_tablesome_table_triggers( $table_id );
+            // This script prints on every admin and front-end footer, and ?post= is any ID the visitor sends.
+            // Only a user who can edit the table receives its workflow config (recipients, mappings, templates).
+            $enqueue_data['triggers'] = ( $this->current_user_can_read_table_triggers( $table_id ) ? get_tablesome_table_triggers( $table_id ) : [] );
             // SECURITY FIX: Only load API data on Tablesome admin pages and for users with appropriate capabilities
             if ( $post_type != TABLESOME_CPT || $page != 'tablesome_admin_page' || !current_user_can( 'manage_options' ) ) {
                 return $enqueue_data;
@@ -815,6 +812,11 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             $enqueue_data['mailchimpCollection'] = $this->get_mailchimp_collection( $api_data );
             $enqueue_data['notionCollection'] = $this->get_notion_collection( $api_data );
             return $enqueue_data;
+        }
+
+        private function current_user_can_read_table_triggers( $table_id ) {
+            $table_id = absint( $table_id );
+            return $table_id > 0 && get_post_type( $table_id ) === TABLESOME_CPT && current_user_can( 'edit_post', $table_id );
         }
 
         public function get_notion_collection( $api_data ) {
@@ -848,19 +850,16 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             if ( empty( $tablesome_tables_collection ) ) {
                 return;
             }
+            $collection = $tablesome_tables_collection;
+            foreach ( $collection as &$table ) {
+                if ( !empty( $table['collection']['shortcode_window'] ) ) {
+                    $table['items']['rows'] = \Tablesome\Components\Table\Shortcode_Window::compact_rows( $table['items']['rows'] );
+                }
+            }
+            unset($table);
             // Printed inside <script>: hex-escape < > & ' " so no value can close the script or open "<!--".
-            $json_data = wp_json_encode( $tablesome_tables_collection, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
-            // $script = "<script type='text/javascript'>";
-            // $script .= "window.tablesomeTables = " . tablesome_json_encode($tablesome_tables_collection) . ";";
-            // $script .= "</script>";
-            // echo $script;
-            ?>
-            <script type='text/javascript'>
-                window.tablesomeTables = <?php 
-            echo $json_data;
-            ?> ;
-            </script>
-    <?php 
+            $json_data = wp_json_encode( $collection, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+            wp_print_inline_script_tag( 'window.tablesomeTables = ' . (( $json_data ?: '[]' )) . ' ;' );
         }
 
         public function print_all_tables_collection() {
@@ -1003,34 +1002,6 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             $tablesome_ajax_object['redirect_cookie_paths'] = array_values( array_unique( [COOKIEPATH, SITECOOKIEPATH, '/'] ) );
             $tablesome_ajax_object['redirect_cookie_domain'] = COOKIE_DOMAIN;
             return $tablesome_ajax_object;
-        }
-
-        public function get_tables_count_collection() {
-            global $pagenow;
-            global $tablesome_tables_count_collection;
-            $tablesome_tables_count_collection = array();
-            return;
-            $post_type = tablesome_get_method( 'post_type' );
-            $page = tablesome_get_method( 'page' );
-            /** The Current page is must be a tablesome tables summary page. otherwise, it's a return. */
-            $is_tablesome_tables_list_page = isset( $pagenow ) && $pagenow == 'edit.php' && $post_type == 'tablesome_cpt' && empty( $page );
-            if ( !$is_tablesome_tables_list_page ) {
-                return;
-            }
-            $crud = new \Tablesome\Includes\Db\CRUD();
-            /**
-             * Tablesome tables count collection
-             */
-            $collections = $crud->get_tables_count_collection_by_query();
-            $data = array();
-            if ( empty( $collections ) ) {
-                return;
-            }
-            foreach ( $collections as $collection ) {
-                $table_id = $collection['post_id'];
-                $data[$table_id] = $collection['records_count'];
-            }
-            $tablesome_tables_count_collection = $data;
         }
 
         public function init_automation() {

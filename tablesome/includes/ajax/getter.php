@@ -10,12 +10,10 @@ if (!class_exists('\Tablesome\Includes\Ajax')) {
     class Getter
     {
         public $filters;
-        public $helpers;
 
         public function __construct()
         {
-            $this->filters = new \Tablesome\Includes\Filters();
-            $this->helpers = new \Tablesome\Includes\Helpers();
+            $this->filters = new \Tablesome\Includes\Filters(false);
         }
 
         // public function get_table_data_from_ajax()
@@ -80,7 +78,9 @@ if (!class_exists('\Tablesome\Includes\Ajax')) {
                     ];
                     $table_controller = new \Tablesome\Components\Table\Controller();
                     $table_props = $table_controller->get_table_viewProps($args);
-                    $table_data[$table_id] = $table_props;
+                    if (!is_wp_error($table_props)) {
+                        $table_data[$table_id] = $table_props;
+                    }
                 }
             }
             return $table_data;
@@ -96,7 +96,6 @@ if (!class_exists('\Tablesome\Includes\Ajax')) {
                 'records_updated' => [],
                 'columns_deleted' => [],
                 'columns_duplicated' => [],
-                'columns_inserted' => [],
             ];
 
             if (isset($data['post_title']) && !empty($data['post_title'])) {
@@ -141,12 +140,6 @@ if (!class_exists('\Tablesome\Includes\Ajax')) {
                 $props['columns_deleted'] = $this->filters->sanitizing_the_array_values(wp_unslash($records));
             }
 
-            if (!empty($props['post_id']) && (int) $props['post_id']) {
-                $columns_inserted = $this->helpers->get_columns_to_be_inserted($props['columns']);
-                $columns_inserted = $this->helpers->filter_duplicates_columns($columns_inserted, $props['columns_duplicated']);
-                $props['columns_inserted'] = $columns_inserted;
-            }
-
             return $props;
         }
 
@@ -159,10 +152,12 @@ if (!class_exists('\Tablesome\Includes\Ajax')) {
             foreach ($rows as $row) {
                 $record_id = isset($row['record_id']) && !empty($row['record_id']) ? $row['record_id'] : 0;
                 $rank_order = isset($row['rank_order']) && !empty($row['rank_order']) ? $row['rank_order'] : "";
+                $client_id = $row['stateRecordID'] ?? null;
                 $row = json_decode($row['content'], true);
 
                 $converted_rows[] = array(
                     'record_id' => $record_id,
+                    'stateRecordID' => $client_id,
                     'content' => $row,
                     'rank_order' => $rank_order,
                 );

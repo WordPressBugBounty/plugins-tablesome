@@ -57,6 +57,11 @@ if (!class_exists('\Tablesome\Includes\Modules\API_Credentials_Handler')) {
             if (isset($data["access_token"]) && !empty($data["access_token"])) {
                 $data["token_updated_utc"] = current_time('mysql', 1);
             }
+            // New tokens (a successful refresh or a reconnect) end any
+            // refresh backoff for this integration (#2603).
+            if (!empty($given_data["access_token"]) && function_exists('tablesome_clear_oauth_refresh_backoff')) {
+                tablesome_clear_oauth_refresh_backoff($integration);
+            }
 
             $api_data[$integration] = $data;
             // error_log('Store ' . $integration . ' api data : ' . print_r($data, true));

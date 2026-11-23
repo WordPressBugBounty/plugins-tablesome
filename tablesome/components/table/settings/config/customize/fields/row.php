@@ -16,7 +16,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Customize\Fields\
             self::$default = Common::get_default();
         }
 
-        public static function get_fields()
+        public static function get_fields($include_font_options = true)
         {
             $breakpoint = [[
                 "id" => "row-breakpoint-device",
@@ -25,7 +25,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Customize\Fields\
                 "default" => "desktop",
             ]];
 
-            return array_merge($breakpoint, self::get_desktop_field(), self::get_mobile_field());
+            return array_merge($breakpoint, self::get_desktop_field($include_font_options), self::get_mobile_field($include_font_options));
         }
 
         public static function get_selectors()
@@ -41,7 +41,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Customize\Fields\
             return $selectors;
         }
 
-        private static function get_desktop_field()
+        private static function get_desktop_field($include_font_options = true)
         {
 
             return [
@@ -50,7 +50,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Customize\Fields\
                     "type" => "select",
                     "target" => self::$target["row_with_calculate_cell"],
                     "placeholder" => "Choose Font Family",
-                    "options" => Common::get_font_family(),
+                    "options" => $include_font_options ? Common::get_font_family() : [],
                     "default" => self::$default["font-family"],
                     "extra" => [
                         "optionType" => "group",
@@ -306,7 +306,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Customize\Fields\
 
         }
 
-        private static function get_mobile_field()
+        private static function get_mobile_field($include_font_options = true)
         {
             return [
                 [
@@ -314,7 +314,7 @@ if (!class_exists('\Tablesome\Components\Table\Settings\Config\Customize\Fields\
                     "type" => "select",
                     "target" => self::$target["row_with_calculate_cell"],
                     "placeholder" => "Choose Font Family",
-                    "options" => Common::get_font_family(),
+                    "options" => $include_font_options ? Common::get_font_family() : [],
                     "default" => self::$default["font-family"],
                     "extra" => [
                         "optionType" => "group",

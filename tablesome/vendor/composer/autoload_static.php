@@ -4,7 +4,7 @@
 
 namespace Composer\Autoload;
 
-class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
+class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
 {
     public static $files = array (
         '8d50dc88e56bace65e1e72f6017983ed' => __DIR__ . '/..' . '/freemius/wordpress-sdk/start.php',
@@ -41,15 +41,6 @@ class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
         'Pauple\\Pluginator\\Component\\View_Interface' => __DIR__ . '/..' . '/pauple/pluginator/src/Component/view-interface.php',
         'TTFParser' => __DIR__ . '/../..' . '/includes/lib/fpdf/makefont/ttfparser.php',
         'Tablesome' => __DIR__ . '/../..' . '/includes/plugin.php',
-        'Tablesome\\BerlinDB\\Database\\Base' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/base.php',
-        'Tablesome\\BerlinDB\\Database\\Column' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/column.php',
-        'Tablesome\\BerlinDB\\Database\\Queries\\Compare' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/compare.php',
-        'Tablesome\\BerlinDB\\Database\\Queries\\Date' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/date.php',
-        'Tablesome\\BerlinDB\\Database\\Queries\\Meta' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/meta.php',
-        'Tablesome\\BerlinDB\\Database\\Query' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/query.php',
-        'Tablesome\\BerlinDB\\Database\\Row' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/row.php',
-        'Tablesome\\BerlinDB\\Database\\Schema' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/schema.php',
-        'Tablesome\\BerlinDB\\Database\\Table' => __DIR__ . '/../..' . '/includes/lib/berlin-db/core/table.php',
         'Tablesome\\Components\\CellTypes\\Button' => __DIR__ . '/../..' . '/components/cell-types/button.php',
         'Tablesome\\Components\\CellTypes\\Date' => __DIR__ . '/../..' . '/components/cell-types/date.php',
         'Tablesome\\Components\\CellTypes\\Email' => __DIR__ . '/../..' . '/components/cell-types/email.php',
@@ -90,6 +81,7 @@ class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
         'Tablesome\\Components\\Table\\Settings\\Config\\Themes\\Classic' => __DIR__ . '/../..' . '/components/table/settings/config/themes/classic.php',
         'Tablesome\\Components\\Table\\Settings\\Config\\Themes\\Purple' => __DIR__ . '/../..' . '/components/table/settings/config/themes/purple.php',
         'Tablesome\\Components\\Table\\Settings\\Settings' => __DIR__ . '/../..' . '/components/table/settings/settings.php',
+        'Tablesome\\Components\\Table\\Shortcode_Window' => __DIR__ . '/../..' . '/components/table/shortcode-window.php',
         'Tablesome\\Components\\Table\\View' => __DIR__ . '/../..' . '/components/table/view.php',
         'Tablesome\\Components\\TablesomeDB\\Access_Controller' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/access-controller.php',
         'Tablesome\\Includes\\Actions' => __DIR__ . '/../..' . '/includes/actions.php',
@@ -97,20 +89,14 @@ class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
         'Tablesome\\Includes\\Ajax_Handler' => __DIR__ . '/../..' . '/includes/ajax-handler.php',
         'Tablesome\\Includes\\Blocks\\Tablesome_Shortcode_Block' => __DIR__ . '/../..' . '/includes/blocks/tablesome-shortcode.php',
         'Tablesome\\Includes\\Core\\Deactivation' => __DIR__ . '/../..' . '/includes/core/deactivation.php',
-        'Tablesome\\Includes\\Core\\Table' => __DIR__ . '/../..' . '/includes/core/table.php',
         'Tablesome\\Includes\\Cpt' => __DIR__ . '/../..' . '/includes/cpt.php',
         'Tablesome\\Includes\\Cron' => __DIR__ . '/../..' . '/includes/cron.php',
         'Tablesome\\Includes\\Dashboard\\CPT_Page' => __DIR__ . '/../..' . '/includes/dashboard/cpt-page.php',
-        'Tablesome\\Includes\\Db\\CRUD' => __DIR__ . '/../..' . '/includes/db/crud.php',
-        'Tablesome\\Includes\\Db\\CRUD_Interface' => __DIR__ . '/../..' . '/includes/db/crud-interface.php',
         'Tablesome\\Includes\\Db\\Tablesome_Table' => __DIR__ . '/../..' . '/includes/db/tablesome-table.php',
         'Tablesome\\Includes\\Debug\\Large_Table_Diagnostics' => __DIR__ . '/../..' . '/includes/debug/large-table-diagnostics.php',
         'Tablesome\\Includes\\Filters' => __DIR__ . '/../..' . '/includes/filters.php',
         'Tablesome\\Includes\\Freemius_Utils' => __DIR__ . '/../..' . '/includes/freemius-utils.php',
         'Tablesome\\Includes\\Helpers' => __DIR__ . '/../..' . '/includes/helpers.php',
-        'Tablesome\\Includes\\Lib\\Table_Crud_WP\\Helper' => __DIR__ . '/../..' . '/includes/lib/table-crud-wp/helper.php',
-        'Tablesome\\Includes\\Lib\\Table_Crud_WP\\Schema' => __DIR__ . '/../..' . '/includes/lib/table-crud-wp/schema.php',
-        'Tablesome\\Includes\\Lib\\Table_Crud_WP\\Table_Crud_WP' => __DIR__ . '/../..' . '/includes/lib/table-crud-wp/table-crud-wp.php',
         'Tablesome\\Includes\\Modules\\API_Credentials_Handler' => __DIR__ . '/../..' . '/includes/modules/api-credentials-handler.php',
         'Tablesome\\Includes\\Modules\\Async_Email_Handler' => __DIR__ . '/../..' . '/includes/modules/async-email-handler.php',
         'Tablesome\\Includes\\Modules\\Datatable\\Datatable' => __DIR__ . '/../..' . '/includes/modules/datatable/datatable.php',
@@ -118,20 +104,20 @@ class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
         'Tablesome\\Includes\\Modules\\Datatable\\Record' => __DIR__ . '/../..' . '/includes/modules/datatable/record.php',
         'Tablesome\\Includes\\Modules\\Datatable\\Records' => __DIR__ . '/../..' . '/includes/modules/datatable/records.php',
         'Tablesome\\Includes\\Modules\\Datatable\\Settings' => __DIR__ . '/../..' . '/includes/modules/datatable/settings.php',
-        'Tablesome\\Includes\\Modules\\Delete_Old_Crud_Data' => __DIR__ . '/../..' . '/includes/modules/delete-old-crud-data.php',
         'Tablesome\\Includes\\Modules\\Feature_Notice' => __DIR__ . '/../..' . '/includes/modules/feature-notice.php',
         'Tablesome\\Includes\\Modules\\Migrate_Old_Crud_Data_To_TablesomeDB' => __DIR__ . '/../..' . '/includes/modules/migrate-old-crud-data-to-tablesomedb.php',
+        'Tablesome\\Includes\\Modules\\Myque\\Helper' => __DIR__ . '/../..' . '/includes/modules/myque/helper.php',
         'Tablesome\\Includes\\Modules\\Myque\\Myque' => __DIR__ . '/../..' . '/includes/modules/myque/myque.php',
         'Tablesome\\Includes\\Modules\\Myque\\Mysql' => __DIR__ . '/../..' . '/includes/modules/myque/mysql.php',
+        'Tablesome\\Includes\\Modules\\Myque\\Schema' => __DIR__ . '/../..' . '/includes/modules/myque/schema.php',
+        'Tablesome\\Includes\\Modules\\Myque\\TableCatalog' => __DIR__ . '/../..' . '/includes/modules/myque/table-catalog.php',
         'Tablesome\\Includes\\Modules\\OAuth_Health_Monitor' => __DIR__ . '/../..' . '/includes/modules/oauth-health-monitor.php',
         'Tablesome\\Includes\\Modules\\Onboarding' => __DIR__ . '/../..' . '/includes/modules/onboarding.php',
         'Tablesome\\Includes\\Modules\\Proxy' => __DIR__ . '/../..' . '/includes/modules/proxy.php',
         'Tablesome\\Includes\\Modules\\Review_Notification' => __DIR__ . '/../..' . '/includes/modules/review-notification.php',
         'Tablesome\\Includes\\Modules\\Tables\\Tables' => __DIR__ . '/../..' . '/includes/modules/tables/tables.php',
-        'Tablesome\\Includes\\Modules\\TablesomeDB\\BerlinDB_Db_Adapter' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/berlin-db-adapter.php',
-        'Tablesome\\Includes\\Modules\\TablesomeDB\\Schema_Generator' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/schema-generator.php',
+        'Tablesome\\Includes\\Modules\\TablesomeDB\\TableInstance' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/table-instance.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB\\TablesomeDB' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/tablesomedb.php',
-        'Tablesome\\Includes\\Modules\\TablesomeDB\\TablesomeDB_New' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/tablesomedb-new.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB\\Transform_Filters_For_Myque' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/transform-filters-for-myque.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\GSheet_Rest_Api' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/gsheet-rest-api.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\Import' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/import.php',
@@ -146,6 +132,7 @@ class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
         'Tablesome\\Includes\\Modules\\Workflow\\Event_Log\\Event_Log' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/event-log.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Event_Log\\Event_Log_List' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/event-log-list.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Event_Log\\Event_Log_List_Page' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/event-log-list-page.php',
+        'Tablesome\\Includes\\Modules\\Workflow\\Event_Log\\Event_Log_Store' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/event-log-store.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Library' => __DIR__ . '/../..' . '/includes/modules/workflow/library.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Traits\\Cell_Format' => __DIR__ . '/../..' . '/includes/modules/workflow/traits/cell-format.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Traits\\Placeholder' => __DIR__ . '/../..' . '/includes/modules/workflow/traits/placeholder.php',
@@ -170,6 +157,7 @@ class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
         'Tablesome\\Includes\\Tracking\\Model' => __DIR__ . '/../..' . '/includes/tracking/model.php',
         'Tablesome\\Includes\\Tracking\\Notices' => __DIR__ . '/../..' . '/includes/tracking/notices.php',
         'Tablesome\\Includes\\Translations' => __DIR__ . '/../..' . '/includes/translations.php',
+        'Tablesome\\Includes\\Update\\Legacy_Records_Store' => __DIR__ . '/../..' . '/includes/update/legacy-records-store.php',
         'Tablesome\\Includes\\Update\\Upgrade' => __DIR__ . '/../..' . '/includes/update/upgrade.php',
         'Tablesome\\Includes\\Update\\Upgrade_List' => __DIR__ . '/../..' . '/includes/update/upgrade-list.php',
         'Tablesome\\Includes\\Utils' => __DIR__ . '/../..' . '/includes/utils.php',
@@ -224,22 +212,14 @@ class ComposerStaticInit7a572af70f5725e7aecba9380ba8f547
         'Tablesome\\Workflow_Library\\Triggers\\WP_Forms' => __DIR__ . '/../..' . '/workflow-library/triggers/wp-forms.php',
         'Tablesome\\Workflow_Library\\Triggers\\Woo_Thankyou' => __DIR__ . '/../..' . '/workflow-library/triggers/woo-thankyou.php',
         'Tablesome_Dropdown_Plugin' => __DIR__ . '/../..' . '/includes/plugins/dropdown/dropdown.php',
-        'Tablesome_Event_Log' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/model/class-event-log.php',
-        'Tablesome_Event_Log_Table_Query' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/model/class-event-log-query.php',
-        'Tablesome_Event_Log_Table_Row' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/model/class-event-log-row.php',
-        'Tablesome_Event_Log_Table_Schema' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/model/class-event-log-schema.php',
-        'Tablesome_Table' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/model/class-table.php',
-        'Tablesome_Table_Query' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/model/class-table-query.php',
-        'Tablesome_Table_Record' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/model/class-table-record.php',
-        'Tablesome_Table_Schema' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/model/class-table-schema.php',
     );
 
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInit7a572af70f5725e7aecba9380ba8f547::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInit7a572af70f5725e7aecba9380ba8f547::$prefixDirsPsr4;
-            $loader->classMap = ComposerStaticInit7a572af70f5725e7aecba9380ba8f547::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083::$prefixDirsPsr4;
+            $loader->classMap = ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083::$classMap;
 
         }, null, ClassLoader::class);
     }

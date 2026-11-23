@@ -81,18 +81,12 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\GSheet_Load_From')) {
             // If last update time is more than 15 minutes ago, update table
             $gsheet_data = $this->gsheet_api->get_rows($get_rows_params);
 
-            if (empty($gsheet_data)) {
+            $incoming_rows = is_array($gsheet_data) ? ($gsheet_data['values'] ?? null) : null;
+            if (!is_array($incoming_rows) || !is_array($incoming_rows[0] ?? null) || !$incoming_rows[0]) {
                 return;
             }
+            $incoming_columns = $incoming_rows[0];
 
-            $row_count = count($gsheet_data['values']);
-            // error_log('row_count: ' . $row_count);
-            // error_log('gsheet_data: ' . print_r($gsheet_data, true));
-            $incoming_columns = $gsheet_data['values'][0];
-
-            if (empty($incoming_columns)) {
-                return;
-            }
             $incoming_columns_count = $incoming_columns ? count($incoming_columns) : 0;
             $removed_column_index = [];
 
@@ -121,7 +115,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\GSheet_Load_From')) {
 
             // error_log('columns: ' . print_r($columns, true));
             $column_count = count($columns);
-            $incoming_rows = $gsheet_data['values'];
             unset($incoming_rows[0]);
             $rows = $this->transform_rows($incoming_rows, $incoming_columns_count, $removed_column_index);
 
@@ -143,7 +136,9 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\GSheet_Load_From')) {
 
             // error_log('load_from_gsheet params:' . print_r($params, true));
 
-            $this->datatable->reset_entire_table_data($params);
+            if (!$this->datatable->reset_entire_table_data($params)) {
+                return;
+            }
             // return;
 
             //  $this->tablesomedb__rest_api->save_table($params);

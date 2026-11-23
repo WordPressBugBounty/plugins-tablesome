@@ -18,9 +18,12 @@ if (!class_exists('\Tablesome\Includes\Helpers')) {
             $last_column_id = isset($data['meta']['last_column_id']) && !empty($data['meta']['last_column_id']) ? $data['meta']['last_column_id'] : 0;
             $last_column_id = $given_last_column_id > $last_column_id ? $given_last_column_id : $last_column_id;
 
+            $existing_zero_id = in_array('0', array_map('strval', array_column($data['columns'] ?? [], 'id')), true);
             $iterator = 0;
             foreach ($given_columns as $column) {
-                if (!isset($column['id']) || empty($column['id'])) {
+                $id = $column['id'] ?? null;
+                $preserve_zero_id = $existing_zero_id && in_array($id, [0, '0'], true);
+                if (empty($id) && !$preserve_zero_id) {
                     $last_column_id++;
                     $column_id = $last_column_id;
                 }

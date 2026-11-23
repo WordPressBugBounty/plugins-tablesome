@@ -2,13 +2,15 @@
 
 namespace Tablesome\Includes\Modules\Datatable;
 
+use Tablesome\Includes\Modules\TablesomeDB\TablesomeDB;
+
 if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
     class Records
     {
         public $myque;
         // public $tablesome_db;
         public $access_controller;
-        public $table_crud_wp;
+        public $table_catalog;
         public $record;
         // public $datatable;
 
@@ -18,7 +20,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
             $this->myque = new \Tablesome\Includes\Modules\Myque\Myque();
             // $this->tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
             $this->access_controller = new \Tablesome\Components\TablesomeDB\Access_Controller();
-            $this->table_crud_wp = new \Tablesome\Includes\Lib\Table_Crud_WP\Table_Crud_WP();
+            $this->table_catalog = new \Tablesome\Includes\Modules\Myque\TableCatalog();
             $this->record = new \Tablesome\Includes\Modules\Datatable\Record();
         }
 
@@ -42,12 +44,13 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
 
         public function update_records($args, $response_data = [])
         {
-            $args['table_name'] = $this->table_crud_wp->get_table_name($args['table_id'], 1);
+            $args['table_name'] = $this->table_catalog->get_table_name($args['table_id'], 1);
 
             $user_can_update = $this->access_controller->can_update_table($args);
             $response_data = [];
             $response_data['updated_records_count'] = 0;
             $response_data['updated_record_ids'] = [];
+            $response_data['unchanged_record_ids'] = [];
             $response_data['inserted_records_count'] = 0;
             // See Datatable::run_crud(): [record_id => column ids] and [['client_id', 'record_id']].
             $response_data['stripped_cells'] = [];
@@ -73,7 +76,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
                 if ($this->is_new_record($record)) {
                     $sent_record = $user_record;
                     $user_record = $this->limit_inserted_cells($args, $user_record);
-                    $inserted = $this->record->insert($args['query'], $user_record);
+                    $inserted = $this->record->insert($user_record);
                     // Myque returns the inserted cells with the new record_id.
                     $inserted_id = is_array($inserted) && isset($inserted['record_id']) ? (int) $inserted['record_id'] : 0;
                     if ($inserted_id <= 0) {
@@ -111,7 +114,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
                 // error_log('$row_permissions : ' . print_r($row_permissions, true));
                 // error_log('$user_record : ' . print_r($user_record, true));
                 if ($row_permissions['is_editable']) {
-                    $update_record = $this->record->update_single_record($args['query'], $record_id, $user_record, $db_record);
+                    $update_record = $this->record->update_single_record($args['table_name'], $record_id, $user_record, $db_record);
                     if ($update_record === false) {
                         return new \WP_Error('UPDATE_FAILED', __('Unable to update all requested records.', 'tablesome'), array_merge($response_data, ['status' => 500]));
                     }
@@ -126,6 +129,11 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
                 if ($update_record) {
                     $response_data['updated_record_ids'][] = (int) $record_id;
                     $response_data['updated_records_count'] = isset($response_data['updated_records_count']) ? ++$response_data['updated_records_count'] : 1;
+                    if (!empty($stripped_ids)) {
+                        $response_data['stripped_cells'][(int) $record_id] = $stripped_ids;
+                    }
+                } elseif ($update_record === 0) {
+                    $response_data['unchanged_record_ids'][] = (int) $record_id;
                     if (!empty($stripped_ids)) {
                         $response_data['stripped_cells'][(int) $record_id] = $stripped_ids;
                     }
@@ -305,6 +313,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
          *  - cells: the stored row as TablesomeDB::get_rows() formats it (record_id, rank_order, content,
          *    created_at, updated_at), without the row-action flags; null if the row is gone;
          *  - is_editable, is_deletable: get_row_action_permissions() for the stored row, as for updates.
+         * Bulk imports keep the identifiers only, since the import screen opens the editor on success.
          *
          * @param array $args             The records request (table_id, meta_data, mode, origin_location).
          * @param array $inserted_records [['client_id' => int|null, 'record_id' => int]]
@@ -314,8 +323,12 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
             if (empty($inserted_records)) {
                 return [];
             }
+            // The import screen opens the editor after saving. It does not render inserted cells.
+            if (($args['origin_location'] ?? '') === 'import' && $this->access_controller->has_backend_edit_access($args)) {
+                return $inserted_records;
+            }
             $table_meta = isset($args['meta_data']) ? $args['meta_data'] : [];
-            $row_args = ['table_name' => $this->table_crud_wp->get_table_name($args['table_id'], 1)];
+            $row_args = ['table_name' => $this->table_catalog->get_table_name($args['table_id'], 1)];
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
             $described = [];
             foreach ($inserted_records as $entry) {
@@ -411,7 +424,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
                     $current_batch_no++;
 
                     $params = $this->get_inserts_record_values($table_id, $props);
-                    $result = $this->table_crud_wp->insert_many($table_id, $params);
+                    $result = $this->table_catalog->insert_many($table_id, $params);
                     if ($result) {
                         $records_inserted_count = intval($props['records_inserted_count']) + intval($result);
                         $props['records_inserted_count'] = $records_inserted_count;
@@ -429,7 +442,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
 
             if (isset($props["rows"]) && !empty($props["rows"]) && $record_counter <= $end_row_index) {
                 $params = $this->get_inserts_record_values($table_id, $props);
-                $result = $this->table_crud_wp->insert_many($table_id, $params);
+                $result = $this->table_catalog->insert_many($table_id, $params);
 
                 if ($result) {
                     $records_inserted_count = intval($props['records_inserted_count']) + intval($result);
@@ -471,13 +484,13 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
 
             foreach ($sent_rows as $index => $sent_row) {
                 $row = $this->limit_inserted_cells($request_args, $sent_row);
-                if (!$this->table_crud_wp->insert_many($table_id, [array_merge($fields, $row)])) {
+                if (!$this->table_catalog->insert_many($table_id, [array_merge($fields, $row)])) {
                     return new \WP_Error('INSERT_FAILED', __('Unable to insert all requested records.', 'tablesome'), [
                         'status' => 500, 'inserted_records_count' => $props['records_inserted_count'],
                         'inserted_records' => $props['inserted_records'], 'stripped_cells' => $props['stripped_cells'],
                     ]);
                 }
-                $record_id = (int) $this->table_crud_wp->wpdb->insert_id;
+                $record_id = (int) $this->table_catalog->wpdb->insert_id;
                 $props['records_inserted_count']++;
                 $props['inserted_records'][] = ['client_id' => $this->get_client_id($records[$index]), 'record_id' => $record_id];
                 $stripped_ids = $this->get_stripped_insert_column_ids($sent_row, $row);
@@ -515,7 +528,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
          */
         public function get_deletable_record_ids($args, $record_ids)
         {
-            $args['table_name'] = $this->table_crud_wp->get_table_name($args['table_id'], 1);
+            $args['table_name'] = $this->table_catalog->get_table_name($args['table_id'], 1);
             $table_meta_data = isset($args['meta_data']) ? $args['meta_data'] : [];
 
             $deletable_ids = [];
@@ -534,9 +547,11 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
         /** A records_updated entry in DB form (column_N, column_N_meta), with post_id and rank_order. */
         public function get_user_record($args, $record)
         {
-            $user_record = $this->table_crud_wp->helper->get_column_ided_record($args['table_id'], $args['meta_data'], $record);
+            $user_record = $this->table_catalog->helper->get_column_ided_record($args['table_id'], $args['meta_data'], $record);
             $user_record['post_id'] = $args['table_id'];
-            $user_record['rank_order'] = isset($record['rank_order']) ? $record['rank_order'] : '';
+            if (empty($args['partial_record_updates']) || isset($record['rank_order'])) {
+                $user_record['rank_order'] = $record['rank_order'] ?? '';
+            }
             return $user_record;
         }
 
@@ -549,18 +564,20 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
          *  - columns_not_editable: the row is editable, but every changed cell is in a column the actor may not edit.
          * New records (record_id 0) are kept for update_records() to insert.
          *
-         * @param array $records Changed records only (see Datatable::get_changed_records()).
+         * @param array $records Changed records, or submitted window records with validated columns.
+         * @param array|null $stored_rows Already loaded rows for a window batch whose columns were validated.
          * @return array ['records' => records to apply, 'skipped' => [['record_id' => int, 'reason' => string]],
          *               'denied' => true if a changed existing row was sent by an actor who cannot update the table at all]
          */
-        public function filter_record_updates($args, $records)
+        public function filter_record_updates($args, $records, ?array $stored_rows = null)
         {
-            $args['table_name'] = $this->table_crud_wp->get_table_name($args['table_id'], 1);
+            $args['table_name'] = $this->table_catalog->get_table_name($args['table_id'], 1);
             $table_meta_data = isset($args['meta_data']) ? $args['meta_data'] : [];
             $can_update = $this->access_controller->can_update_table($args);
             $has_column_bypass = $this->has_column_bypass($args);
             $editable_columns = $this->get_editable_columns($table_meta_data, $has_column_bypass);
             $ignore_unranked = !$this->access_controller->has_backend_edit_access($args);
+            $stored_by_id = $stored_rows === null ? null : array_column($stored_rows, null, 'id');
 
             $result = ['records' => [], 'skipped' => [], 'denied' => false];
             foreach ($records as $record) {
@@ -569,7 +586,9 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
                     continue;
                 }
                 $record_id = (int) $record['record_id'];
-                $db_record = $this->record->get_db_record($record_id, $args);
+                $db_record = $stored_by_id === null
+                    ? $this->record->get_db_record($record_id, $args)
+                    : (isset($stored_by_id[$record_id]) ? (object) $stored_by_id[$record_id] : null);
                 if (!$db_record) {
                     $result['skipped'][] = ['record_id' => $record_id, 'reason' => 'not_found'];
                     continue;
@@ -583,7 +602,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
                     $result['skipped'][] = ['record_id' => $record_id, 'reason' => 'not_editable'];
                     continue;
                 }
-                if (!$has_column_bypass) {
+                if (!$has_column_bypass && $stored_by_id === null) {
                     $user_record = $this->record->get_editable_cells($this->get_user_record($args, $record), $editable_columns);
                     if (!$this->has_record_changed($user_record, (array) $db_record, $table_meta_data, $ignore_unranked)) {
                         $result['skipped'][] = ['record_id' => $record_id, 'reason' => 'columns_not_editable'];
@@ -656,6 +675,9 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
             if ($value === (string) $stored_value) {
                 return true;
             }
+            if (TablesomeDB::uses_literal_cell_value($format)) {
+                return false;
+            }
             $projection = $this->get_cell_projection($format, $stored_value, $stored_meta);
             return $value === $projection['column'];
         }
@@ -704,21 +726,16 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
          */
         private function get_cell_projection($format, $stored_value, $stored_meta)
         {
-            $content = tablesome_wp_kses($stored_value === null ? '' : (string) $stored_value);
+            $link_value = in_array($format, ['url', 'button'], true);
+            $content = $stored_value === null ? '' : (string) $stored_value;
+            if (!$link_value) {
+                $content = tablesome_wp_kses($content);
+            }
             $cell = ['type' => $format, 'html' => $content, 'value' => $content];
 
             $meta = in_array($format, ['url', 'button', 'file'], true) && !empty($stored_meta) ? $this->decode_cell_meta((string) $stored_meta) : null;
             if (!empty($meta)) {
-                if (isset($meta['html']) && is_scalar($meta['html'])) {
-                    $meta['html'] = tablesome_wp_kses((string) $meta['html']);
-                }
-                if (isset($meta['linkText'])) {
-                    $meta['linkText'] = sanitize_text_field($meta['linkText']);
-                }
-                if (isset($meta['value']) && is_scalar($meta['value'])) {
-                    $meta['value'] = ($format === 'url' || $format === 'button') ? esc_url($meta['value']) : sanitize_text_field($meta['value']);
-                }
-                $cell = array_merge($cell, $meta);
+                $cell = array_merge($cell, TablesomeDB::sanitize_cell_meta_for_display($meta, $format));
             }
 
             // Cell types (components/cell-types) that change the value; the stored meta may set the type.
@@ -745,7 +762,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
             $column = $format === 'textarea' ? $html : $value;
 
             $projection = ['column' => is_scalar($column) ? (string) $column : '', 'meta' => null];
-            if ($format === 'url' || $format === 'button') {
+            if ($link_value) {
                 $projection['meta'] = wp_json_encode([
                     'linkText' => isset($cell['linkText']) ? $cell['linkText'] : '',
                     'value' => isset($cell['value']) ? $cell['value'] : '',
@@ -791,17 +808,16 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
 
         public function delete_records($args, $record_ids)
         {
-            $query = isset($args['query']) ? $args['query'] : null;
-
             if (empty($record_ids)) {return 0;}
 
             $record_ids = $this->get_deletable_record_ids($args, $record_ids);
             if (\is_wp_error($record_ids)) {
                 return $record_ids;
             }
+            $table_name = $this->table_catalog->get_table_name(isset($args['table_id']) ? $args['table_id'] : 0, 1);
             $deleted_count = 0;
             foreach ($record_ids as $record_id) {
-                if (!$query || !$query->delete_item($record_id)) {
+                if (empty($table_name) || !$this->myque->delete_record($table_name, $record_id)) {
                     return new \WP_Error('DELETE_FAILED', __('Unable to delete the requested records.', 'tablesome'), [
                         'status' => 500, 'deleted_records_count' => $deleted_count,
                         'deleted_record_ids' => array_slice($record_ids, 0, $deleted_count),
@@ -830,7 +846,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
 
             foreach ($props['rows'] as $index => $row) {
                 $defaults['rank_order'] = isset($row['rank_order']) ? $row['rank_order'] : '';
-                $column_values_args = $this->table_crud_wp->helper->get_column_ided_record($table_id, $props['meta_data'], $row);
+                $column_values_args = $this->table_catalog->helper->get_column_ided_record($table_id, $props['meta_data'], $row);
                 $params[] = array_merge($defaults, $column_values_args);
             }
 
@@ -858,7 +874,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
 
         // public function delete_records($args, $record_ids)
         // {
-        //     $args['table_name'] = $this->table_crud_wp->get_table_name($args['table_id'], 1);
+        //     $args['table_name'] = $this->table_catalog->get_table_name($args['table_id'], 1);
         //     $query = isset($args['query']) ? $args['query'] : null;
         //     $table_meta_data = isset($args['meta_data']) ? $args['meta_data'] : [];
 

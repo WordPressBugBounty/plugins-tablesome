@@ -3,7 +3,7 @@
         'name' => 'pauple/tablesome',
         'pretty_version' => 'dev-develop',
         'version' => 'dev-develop',
-        'reference' => 'cd80a2fa6fe7936b3e2bf05d7906390ee372eaaf',
+        'reference' => 'd8ad71db54cb8f793e1e6d35013da8aec35480e2',
         'type' => 'library',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -40,7 +40,7 @@
         'pauple/tablesome' => array(
             'pretty_version' => 'dev-develop',
             'version' => 'dev-develop',
-            'reference' => 'cd80a2fa6fe7936b3e2bf05d7906390ee372eaaf',
+            'reference' => 'd8ad71db54cb8f793e1e6d35013da8aec35480e2',
             'type' => 'library',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

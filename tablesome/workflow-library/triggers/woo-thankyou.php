@@ -58,7 +58,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Woo_Thankyou')) {
 
             $submission_data = $this->get_formatted_posted_data($order, $order_id);
 
-            error_log("Submission Data: " . print_r($submission_data, true));
             $this->trigger_source_id = $order_id;
             $this->trigger_source_data = array(
                 'integration' => $this->get_config()['integration'],

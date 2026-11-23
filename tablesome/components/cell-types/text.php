@@ -15,7 +15,8 @@ if (!class_exists('\Tablesome\Components\CellTypes\Text')) {
 
         public function get_text_data($cell)
         {
-            if ($cell['type'] != 'text') {
+            // Dynamic table rows already separate the stored literal from escaped display HTML.
+            if ($cell['type'] != 'text' || ($cell['column_format'] ?? '') === 'text') {
                 return $cell;
             }
 

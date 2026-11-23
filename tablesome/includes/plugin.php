@@ -12,6 +12,9 @@ if (!class_exists('\Tablesome')) {
         public function __construct()
         {
             $this->setup_autoload();
+            if (defined('TABLESOME_DEBUG_LARGE_TABLES') && TABLESOME_DEBUG_LARGE_TABLES === true) {
+                require_once TABLESOME_PATH . '/includes/debug/large-table-diagnostics.php';
+            }
 
             // $this->test_myque();
 

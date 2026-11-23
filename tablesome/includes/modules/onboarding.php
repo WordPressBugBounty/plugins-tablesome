@@ -9,13 +9,11 @@ if (!defined('ABSPATH')) {
 if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
     class Onboarding
     {
-        public $table;
         public $tablesome_db;
         public $datatable;
 
         public function __construct()
         {
-            $this->table = new \Tablesome\Includes\Core\Table();
             $this->tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
             $this->datatable = new \Tablesome\Includes\Modules\Datatable\Datatable();
         }
@@ -158,7 +156,6 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
             /** Store sample table id in db */
             update_option($option_name, $post_id);
             $table_data = $this->get_table_data($post_id);
-            // $table->set_table_meta_data($post_id, array());
             $tablesome_data = [
                 'columns' => $table_data['columns'],
                 'meta' => array(

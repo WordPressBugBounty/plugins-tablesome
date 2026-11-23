@@ -35,6 +35,12 @@ if ( !function_exists( 'tablesome_fs' ) ) {
     // Delay Freemius initialization until after init hook to avoid early translation loading
     add_action( 'init', 'tablesome_init_freemius' );
     function tablesome_init_freemius() {
+        // The SDK loads with the plugin code (includes/plugin.php). On an unsupported PHP or
+        // WordPress version tablesome.php skips that code and shows a notice instead, so there
+        // is nothing to initialise.
+        if ( !function_exists( 'fs_dynamic_init' ) ) {
+            return;
+        }
         // Init Freemius.
         tablesome_fs();
         tablesome_fs()->add_filter( 'permission_list', function ( $permissions ) {

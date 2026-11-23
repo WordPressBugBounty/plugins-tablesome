@@ -7,7 +7,6 @@ if (!class_exists('\Tablesome\Components\Table\Quick_Actions')) {
     {
         public function modify_table_row_actions($actions, $post)
         {
-            // global $tablesome_tables_count_collection;
             $is_tablesome_cpt = (isset($post) && $post->post_type == TABLESOME_CPT);
 
             if (!$is_tablesome_cpt) {
@@ -34,22 +33,6 @@ if (!class_exists('\Tablesome\Components\Table\Quick_Actions')) {
                 $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
                 $table = $tablesome_db->create_table_instance($post->ID);
                 $records_count = $table->count();
-
-                /***
-                 * Checking the post-ID is exists in the global tablesome tables count collection.
-                 * If it's exists, get the table records count by post-ID
-                 */
-                // if (isset($tablesome_tables_count_collection[$post->ID])) {
-                //     $records_count = $tablesome_tables_count_collection[$post->ID];
-                // }
-
-                /**
-                 * Incase, the post-ID doesn't exists the collection use the below workflow.
-                 */
-                // if (!isset($tablesome_tables_count_collection[$post->ID])) {
-                //     $crud = new \Tablesome\Includes\Db\CRUD();
-                //     $records_count = $crud->get_records_count($post->ID);
-                // }
 
                 // The copy limit applies to Duplicate only; large tables can still be emptied.
                 if ($records_count > TABLESOME_COPY_RECORDS_LIMIT) {

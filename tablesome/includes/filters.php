@@ -9,8 +9,12 @@ if (!defined('ABSPATH')) {
 if (!class_exists('\Tablesome\Includes\Filters')) {
     class Filters
     {
-        public function __construct()
+        public function __construct($register_hooks = true)
         {
+            if (!$register_hooks) {
+                return;
+            }
+
             add_filter("the_content", [$this, "content_filter"]);
             /** Re-arranging Tablesome Submenus */
             add_filter('custom_menu_order', array($this, 'rearranging_tablesome_submenus'));
@@ -28,8 +32,6 @@ if (!class_exists('\Tablesome\Includes\Filters')) {
             add_filter("manage_{$tablesome_cpt}_posts_custom_column", array($this, 'add_tablesome_row_count_column_data'), 10, 2);
 
             add_filter('cron_schedules', [new \Tablesome\Includes\Cron, 'set_intervals']);
-
-            add_filter('wp_check_filetype_and_ext', array($this, 'check_filetype_and_ext'), 10, 5);
 
             add_filter("post_row_actions", [new \Tablesome\Components\Table\Quick_Actions(), 'modify_table_row_actions'], 10, 2);
 
@@ -60,21 +62,66 @@ if (!class_exists('\Tablesome\Includes\Filters')) {
             echo wp_kses_post($count);
         }
 
+        /**
+         * Registers the spreadsheet rescue for one of Tablesome's own upload checks (#2521).
+         *
+         * Never register it site-wide. Call remove_spreadsheet_rescue() with the returned
+         * value in a finally block. Used by Upload_File_Validator, Workflow_Manager and
+         * WP_Media_File_Handler.
+         *
+         * @return callable The registered callback.
+         */
+        public static function add_spreadsheet_rescue()
+        {
+            $rescue = array(new self(false), 'check_filetype_and_ext');
+            add_filter('wp_check_filetype_and_ext', $rescue, 10, 5);
+
+            return $rescue;
+        }
+
+        /**
+         * Removes a rescue registered by add_spreadsheet_rescue().
+         *
+         * @param callable|null $rescue
+         */
+        public static function remove_spreadsheet_rescue($rescue)
+        {
+            if (is_callable($rescue)) {
+                remove_filter('wp_check_filetype_and_ext', $rescue, 10);
+            }
+        }
+
+        /**
+         * Spreadsheet rescue callback (#2521). Not registered site-wide; see add_spreadsheet_rescue().
+         *
+         * It never changes an accepted verdict. It decides by the final extension against the
+         * allowed MIME list only, and only accepts content that fileinfo is known to
+         * misidentify for genuine spreadsheets.
+         */
         public function check_filetype_and_ext($types, $file, $filename, $mimes, $real_mime = false)
         {
-            $extensions = [
-                "csv" => "text/csv",
-                "xla|xls|xlt|xlw" => "application/vnd.ms-excel",
-                "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                "ods" => "application/vnd.oasis.opendocument.spreadsheet",
-            ];
-
-            foreach ($extensions as $extension => $mime) {
-                if (false !== strpos($filename, '.' . $extension)) {
-                    $types['ext'] = $extension;
-                    $types['type'] = $mime;
-                }
+            if (!empty($types['ext']) && !empty($types['type'])) {
+                return $types;
             }
+
+            $by_final_extension = wp_check_filetype((string) $filename, empty($mimes) ? null : $mimes);
+            $extension = strtolower((string) $by_final_extension['ext']);
+
+            $xls_real_mimes = array('application/CDFV2', 'application/x-ole-storage', 'application/vnd.ms-office', 'application/msword');
+            $rescuable_real_mimes = array(
+                'csv' => array('text/x-c', 'text/x-c++', 'text/x-Algol68', 'text/x-asm', 'text/x-pascal', 'text/x-fortran'),
+                'xls' => $xls_real_mimes,
+                'xla' => $xls_real_mimes,
+                'xlt' => $xls_real_mimes,
+                'xlw' => $xls_real_mimes,
+            );
+
+            if (!isset($rescuable_real_mimes[$extension]) || !in_array($real_mime, $rescuable_real_mimes[$extension], true)) {
+                return $types;
+            }
+
+            $types['ext'] = $extension;
+            $types['type'] = $by_final_extension['type'];
 
             return $types;
         }
@@ -146,7 +193,7 @@ if (!class_exists('\Tablesome\Includes\Filters')) {
                 'rows' => [],
                 'meta' => [
                     'last_column_id' => $last_column_id,
-                ],
+                ] + array_intersect_key($data['meta'] ?? [], ['sheet_generation' => true]),
             ];
         }
 

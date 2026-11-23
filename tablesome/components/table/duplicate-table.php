@@ -6,12 +6,10 @@ if (!class_exists('\Tablesome\Components\Table\Duplicate_Table')) {
     class Duplicate_Table
     {
 
-        public $core_table;
         public $datatable;
 
         public function __construct()
         {
-            $this->core_table = new \Tablesome\Includes\Core\Table();
             $this->datatable = new \Tablesome\Includes\Modules\Datatable\Datatable();
         }
 
@@ -30,15 +28,9 @@ if (!class_exists('\Tablesome\Components\Table\Duplicate_Table')) {
                 return $this->discard_table($new_table_id);
             }
 
-            /** Copy the records from source table and insert the records into duplicated table  */
-            // $records_copied = $this->core_table->copy_table_records($post->ID, $new_table_id);
-            // if (false == $records_copied) {
-            //     return false;
-            // }
-
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
-            $old_table_instance = $tablesome_db->create_table_instance($post->ID);
-            $table_copied = $tablesome_db->duplicate_table($old_table_instance, $new_table_id);
+            $tablesome_db->create_table_instance($post->ID);
+            $table_copied = $tablesome_db->duplicate_table($post->ID, $new_table_id);
             if (false == $table_copied) {
                 return $this->discard_table($new_table_id);
             }

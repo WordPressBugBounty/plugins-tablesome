@@ -10,12 +10,12 @@ if (!class_exists('\Tablesome\Includes\Update\Upgrade_List')) {
     class Upgrade_List
     {
 
-        public $crud;
+        public $legacy_records;
         public $helpers;
 
         public function __construct()
         {
-            $this->crud = new \Tablesome\Includes\Db\CRUD();
+            $this->legacy_records = new \Tablesome\Includes\Update\Legacy_Records_Store();
             $this->helpers = new \Tablesome\Includes\Helpers();
         }
 
@@ -430,8 +430,7 @@ if (!class_exists('\Tablesome\Includes\Update\Upgrade_List')) {
 
         public function run_migration_v026($table_id)
         {
-            $records = $this->crud->get_all_rows($table_id);
-            $records = $this->helpers->get_decoded_rows($records);
+            $records = $this->legacy_records->get_decoded_rows($table_id);
 
             foreach ($records as $record) {
                 if (isset($record["content"]) && !empty($record["content"])) {
@@ -440,7 +439,7 @@ if (!class_exists('\Tablesome\Includes\Update\Upgrade_List')) {
                             $record["content"][$column_id] = ["value" => $cell];
                         }
                     }
-                    $this->crud->update($table_id, $record["record_id"], $record["content"]);
+                    $this->legacy_records->update($table_id, $record["record_id"], $record["content"]);
                 }
             }
 
@@ -499,14 +498,8 @@ if (!class_exists('\Tablesome\Includes\Update\Upgrade_List')) {
             if (empty($old_rows)) {
                 return $old_table_data;
             }
-            $table = new \Tablesome\Includes\Core\Table();
             foreach ($old_rows as $row) {
-                $insert_row = $table->insert_row(
-                    array(
-                        'content' => $row,
-                        'post_id' => $table_id,
-                    )
-                );
+                $this->legacy_records->insert($table_id, (array) $row);
             }
             $old_table_data['rows'] = [];
             return $old_table_data;

@@ -1,12 +1,12 @@
 <?php
 
-namespace Tablesome\Includes\Lib\Table_Crud_WP;
+namespace Tablesome\Includes\Modules\Myque;
 
 if (!defined('ABSPATH')) {
     exit;
 } // Exit if accessed directly
 
-if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Helper')) {
+if (!class_exists('\Tablesome\Includes\Modules\Myque\Helper')) {
     class Helper
     {
 
@@ -89,7 +89,8 @@ if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Helper')) {
                 $cell_value = isset($cell_data['value']) ? $cell_data['value'] : $cell_value;
                 $cell_html = isset($cell_data['html']) ? $cell_data['html'] : $cell_value;
 
-                if ($column_format == 'text' || $column_format == 'textarea') {
+                if ($column_format == 'text' || $column_format == 'textarea'
+                    || ($column_format === 'number' && (is_int($cell_value) || is_float($cell_value)))) {
                     $cell_value = (string) $cell_value;
                 }
 
@@ -134,8 +135,7 @@ if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Helper')) {
                     $cell_values[$db_meta_column_name] = wp_json_encode($cell_meta_args, JSON_UNESCAPED_UNICODE);
                 }
 
-                // Should store the cell prop html value instead of value prop if the cell-format is textarea
-                if ($column_format == 'textarea') {
+                if (in_array($column_format, ['textarea', 'html', 'rich-text'], true)) {
                     $cell_value = $cell_html;
                 }
 
@@ -144,7 +144,72 @@ if (!class_exists('\Tablesome\Includes\Lib\Table_Crud_WP\Helper')) {
                 $cell_index++;
             }
 
-            return $cell_values;
+            return $this->sanitize_record_markup($cell_values, $meta_data);
+        }
+
+        /** Apply the HTML allowlist to storage fields that may render markup. */
+        public function sanitize_record_markup(array $values, array $meta_data)
+        {
+            foreach ($meta_data['columns'] ?? [] as $column) {
+                $field = 'column_' . $column['id'];
+                $format = $column['format'] ?? 'text';
+                if (in_array($format, ['textarea', 'html', 'rich-text'], true) && isset($values[$field]) && is_string($values[$field])) {
+                    $values[$field] = tablesome_wp_kses($values[$field]);
+                }
+
+                $meta_field = $field . '_meta';
+                if (!in_array($format, ['url', 'button', 'file'], true)
+                    || !isset($values[$meta_field]) || !is_string($values[$meta_field])) {
+                    continue;
+                }
+                $meta = json_decode($values[$meta_field], true);
+                if (is_array($meta) && isset($meta['html']) && is_string($meta['html'])) {
+                    $meta['html'] = tablesome_wp_kses($meta['html']);
+                    $values[$meta_field] = wp_json_encode($meta, JSON_UNESCAPED_UNICODE);
+                }
+            }
+            return $values;
+        }
+
+        /** Validate links against the destination schema before a batch can modify any rows. */
+        public function validate_record_links(array $columns, array $record_lists, $use_column_ids = true)
+        {
+            $link_columns = array_filter($columns, static function ($column) {
+                return is_array($column) && in_array($column['format'] ?? '', ['url', 'button'], true);
+            });
+            if ($link_columns === []) {
+                return true;
+            }
+            $link_ids = array_map('strval', array_column($link_columns, 'id'));
+            foreach ($record_lists as $records) {
+                foreach ((array) $records as $record) {
+                    $position = 0;
+                    foreach ((array) ($record['content'] ?? []) as $index => $cell) {
+                        $id = $cell['column_id'] ?? ($columns[$position]['id'] ?? $position);
+                        $is_link = $use_column_ids
+                            ? is_scalar($id) && in_array((string) $id, $link_ids, true)
+                            : isset($link_columns[$index]);
+                        if ($is_link && !self::is_valid_link_cell($cell)) {
+                            return new \WP_Error('INVALID_LINK_CELL', __('URL and button values must be text.', 'tablesome'), ['status' => 400]);
+                        }
+                        $position++;
+                    }
+                }
+            }
+            return true;
+        }
+
+        public static function is_valid_link_cell($cell)
+        {
+            if (!is_array($cell)) {
+                return $cell === null || is_string($cell);
+            }
+            foreach (['value', 'linkText', 'link', 'html'] as $field) {
+                if (isset($cell[$field]) && !is_string($cell[$field])) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private function get_column_by_id($columns, $column_id)

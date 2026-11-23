@@ -3,8 +3,8 @@ Donate link: https://pauple.com
 Tags: table, email, contact form 7, wpforms, redirect
 Requires at least: 6.7
 Tested up to: 7.1
-Stable tag: 1.2.16
-Requires PHP: 7.2
+Stable tag: 1.3.0
+Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Contributors: essekia, pauple, freemius
@@ -196,6 +196,12 @@ We love to hear from our users and we try to integrate features that our users w
 5. Copy and paste the shortcode on the post.
 
 == Change Log ==
+
+= 1.3.0 =
+* New: Lightning-fast tables. Pages with tables now serve up to 8× more visitors, and the slowest loads drop from over 1 second to about 0.1 second.
+* New: Up to 25× less memory per table view, so tables run smoothly even on budget hosting.
+* Enhancement: More reliable Google Sheets, HubSpot and Email Logs integrations.
+* Stability and performance improvements.
 
 = 1.2.16 =
 * Fix: Improve frontend record saving and deletion reliability.

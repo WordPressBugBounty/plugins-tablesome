@@ -293,7 +293,6 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Workflow_Manager')) {
 
         public function upload_file_from_url($url, $title = null)
         {
-            require_once ABSPATH . "/wp-load.php";
             require_once ABSPATH . "/wp-admin/includes/image.php";
             require_once ABSPATH . "/wp-admin/includes/file.php";
             require_once ABSPATH . "/wp-admin/includes/media.php";
@@ -327,43 +326,51 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Workflow_Manager')) {
                 return false;
             }
 
-            // Security: Validate the actual file type from content
-            $wp_filetype = wp_check_filetype_and_ext($tmp, $filename . '.' . $extension, null);
+            // The spreadsheet rescue covers both type checks below: this one and the one inside
+            // media_handle_sideload(). Scoped to this upload only; never site-wide (#2521).
+            $spreadsheet_rescue = \Tablesome\Includes\Filters::add_spreadsheet_rescue();
+
+            try {
+                // Security: Validate the actual file type from content
+                $wp_filetype = wp_check_filetype_and_ext($tmp, $filename . '.' . $extension, null);
             
-            // Reject if file type validation fails
-            if ($wp_filetype['type'] === false || empty($wp_filetype['ext'])) {
+                // Reject if file type validation fails
+                if ($wp_filetype['type'] === false || empty($wp_filetype['ext'])) {
+                    @unlink($tmp);
+                    error_log('Tablesome: File type validation failed for: ' . $filename . '.' . $extension);
+                    return false;
+                }
+
+                // Security: Ensure the MIME type is allowed by the WordPress/site policy
+                if (!in_array($wp_filetype['type'], $wp_allowed_mime_types, true)) {
+                    @unlink($tmp);
+                    error_log('Tablesome: MIME type not allowed by site policy: ' . $wp_filetype['type']);
+                    return false;
+                }
+
+                // Upload by "sideloading": "the same way as an uploaded file is handled by media_handle_upload"
+                $args = array(
+                    'name' => sanitize_file_name("$filename." . $wp_filetype['ext']),
+                    'tmp_name' => $tmp,
+                );
+
+                // Do the upload
+                $attachment_id = media_handle_sideload($args, 0, $title);
+
+                // Cleanup temp file
                 @unlink($tmp);
-                error_log('Tablesome: File type validation failed for: ' . $filename . '.' . $extension);
-                return false;
+
+                // Error uploading
+                if (is_wp_error($attachment_id)) {
+                    error_log('Tablesome: media_handle_sideload error: ' . $attachment_id->get_error_message());
+                    return false;
+                }
+
+                // Success, return attachment ID (int)
+                return (int) $attachment_id;
+            } finally {
+                \Tablesome\Includes\Filters::remove_spreadsheet_rescue($spreadsheet_rescue);
             }
-
-            // Security: Ensure the MIME type is allowed by the WordPress/site policy
-            if (!in_array($wp_filetype['type'], $wp_allowed_mime_types, true)) {
-                @unlink($tmp);
-                error_log('Tablesome: MIME type not allowed by site policy: ' . $wp_filetype['type']);
-                return false;
-            }
-
-            // Upload by "sideloading": "the same way as an uploaded file is handled by media_handle_upload"
-            $args = array(
-                'name' => sanitize_file_name("$filename." . $wp_filetype['ext']),
-                'tmp_name' => $tmp,
-            );
-
-            // Do the upload
-            $attachment_id = media_handle_sideload($args, 0, $title);
-
-            // Cleanup temp file
-            @unlink($tmp);
-
-            // Error uploading
-            if (is_wp_error($attachment_id)) {
-                error_log('Tablesome: media_handle_sideload error: ' . $attachment_id->get_error_message());
-                return false;
-            }
-
-            // Success, return attachment ID (int)
-            return (int) $attachment_id;
         }
     }
 
