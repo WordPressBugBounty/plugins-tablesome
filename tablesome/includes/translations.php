@@ -36,6 +36,7 @@ if (!class_exists('\Tablesome\Includes\Translations')) {
                 'filter' => __('Filter', 'tablesome'),
                 'add_a_filter' => __('Add a Filter', 'tablesome'),
                 'filter_placeholder' => __('Type to filter ...', 'tablesome'),
+                'select_filter_option' => __('Select an option', 'tablesome'),
                 'column_placeholder' => __('Column name...', 'tablesome'),
                 'export' => __('Export', 'tablesome'),
                 'export_failed' => __('Could not export the table. Try again.', 'tablesome'),

@@ -85,14 +85,26 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\WP_Forms')) {
             return $forms;
         }
 
+        private function get_form_handler()
+        {
+            if (!function_exists('wpforms')) {
+                return null;
+            }
+            $wpforms = wpforms();
+            $form_handler = is_object($wpforms) ? $wpforms->form : null;
+            if (!is_object($form_handler) || !method_exists($form_handler, 'get')) {
+                return null;
+            }
+            return $form_handler;
+        }
+
         public function get_posts()
         {
-
-            $exists = function_exists('wpforms') && method_exists(wpforms()->form, 'get');
-            if (!$exists) {
+            $form_handler = $this->get_form_handler();
+            if ($form_handler === null) {
                 return [];
             }
-            $forms = wpforms()->form->get('');
+            $forms = $form_handler->get('');
             if (empty($forms)) {
                 return [];
             }
@@ -110,8 +122,12 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\WP_Forms')) {
 
         public function get_post_fields($id, array $args = array())
         {
+            $form_handler = $this->get_form_handler();
+            if ($form_handler === null) {
+                return [];
+            }
 
-            $form = wpforms()->form->get($id, array('content_only' => true));
+            $form = $form_handler->get($id, array('content_only' => true));
 
             $form_fields = isset($form['fields']) ? $form['fields'] : [];
 
@@ -173,8 +189,8 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\WP_Forms')) {
                 return false;
             }
 
-            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : 0;
-            if (isset($trigger_data['form_id']) && $trigger_data['form_id'] == $trigger_source_id) {
+            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : '';
+            if (isset($trigger_data['form_id']) && $trigger_source_id !== '' && trim((string) $trigger_data['form_id']) === trim((string) $trigger_source_id)) {
                 return true;
             }
             return false;

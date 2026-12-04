@@ -16,9 +16,57 @@ if (!class_exists('\Tablesome\Includes\Settings\Settings')) {
             $prefix = TABLESOME_OPTIONS;
 
             add_action("csf_loaded", [$this, "init_settings"]);
+            add_action("csf_{$prefix}_save_before", [$this, 'route_settings_write'], PHP_INT_MAX, 0);
+            add_action('csf_enqueue', [$this, 'enqueue_save_recovery']);
 
             // $this->init_settings();
             add_filter("csf_{$prefix}_output_css", array($this, 'outputCSS_hook'));
+        }
+
+        public function enqueue_save_recovery()
+        {
+            $screen = get_current_screen();
+            if (!$screen || $screen->id !== TABLESOME_CPT . '_page_tablesome-settings') {
+                return;
+            }
+            $handle = 'tablesome-settings-save';
+            wp_enqueue_script($handle, TABLESOME_URL . 'includes/settings/settings-save.js', array('csf', 'jquery', 'wp-util'), TABLESOME_VERSION, true);
+            wp_localize_script($handle, 'tablesomeSettingsSave', array(
+                'action' => 'csf_' . TABLESOME_OPTIONS . '_ajax_save',
+                'error' => __('Could not confirm the Tablesome settings save. Please try again.', 'tablesome'),
+            ));
+        }
+
+        public function route_settings_write()
+        {
+            // CSF has validated its nonce and fields. Its next option update
+            // supplies the whole form to the same owner used by onboarding.
+            if (!current_user_can('manage_options')) {
+                wp_die(esc_html__('You cannot edit Tablesome settings.', 'tablesome'), '', array('response' => 403));
+            }
+            add_filter('pre_update_option_' . TABLESOME_OPTIONS, [$this, 'persist_settings'], PHP_INT_MAX, 2);
+        }
+
+        /**
+         * Replace this one CSF write. Its own update becomes a no-op so it
+         * cannot write a stale copy of the setting after the lock is released.
+         *
+         * @param array<string, mixed> $settings
+         * @param mixed $previous
+         * @return mixed
+         */
+        public function persist_settings(array $settings, $previous)
+        {
+            remove_filter('pre_update_option_' . TABLESOME_OPTIONS, [$this, 'persist_settings'], PHP_INT_MAX);
+            $result = (new Auto_Save_Store())->save_settings($settings);
+            if (\is_wp_error($result)) {
+                $message = __('Could not save Tablesome settings. Please try again.', 'tablesome');
+                if (wp_doing_ajax()) {
+                    wp_send_json_error(array('error' => $message), 503);
+                }
+                wp_die(esc_html($message), '', array('response' => 503));
+            }
+            return $previous;
         }
 
         public function init_settings()

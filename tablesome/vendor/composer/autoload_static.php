@@ -4,7 +4,7 @@
 
 namespace Composer\Autoload;
 
-class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
+class ComposerStaticInit210da2adba0f2055f5589ec95cf9713e
 {
     public static $files = array (
         '8d50dc88e56bace65e1e72f6017983ed' => __DIR__ . '/..' . '/freemius/wordpress-sdk/start.php',
@@ -94,10 +94,26 @@ class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
         'Tablesome\\Includes\\Dashboard\\CPT_Page' => __DIR__ . '/../..' . '/includes/dashboard/cpt-page.php',
         'Tablesome\\Includes\\Db\\Tablesome_Table' => __DIR__ . '/../..' . '/includes/db/tablesome-table.php',
         'Tablesome\\Includes\\Debug\\Large_Table_Diagnostics' => __DIR__ . '/../..' . '/includes/debug/large-table-diagnostics.php',
+        'Tablesome\\Includes\\Domain\\Domain_Values' => __DIR__ . '/../..' . '/includes/domain/domain-values.php',
+        'Tablesome\\Includes\\Domain\\Field_Schema_Config' => __DIR__ . '/../..' . '/includes/domain/field-schema-config.php',
+        'Tablesome\\Includes\\Domain\\Form_Binding_SM' => __DIR__ . '/../..' . '/includes/domain/form-binding-sm.php',
+        'Tablesome\\Includes\\Domain\\Form_Binding_Snapshot' => __DIR__ . '/../..' . '/includes/domain/form-binding-snapshot.php',
+        'Tablesome\\Includes\\Domain\\Form_Ref' => __DIR__ . '/../..' . '/includes/domain/form-ref.php',
+        'Tablesome\\Includes\\Domain\\Immutable_Struct_Trait' => __DIR__ . '/../..' . '/includes/domain/immutable-struct-trait.php',
+        'Tablesome\\Includes\\Domain\\Onboarding_Attribution_SM' => __DIR__ . '/../..' . '/includes/domain/onboarding-attribution-sm.php',
+        'Tablesome\\Includes\\Domain\\Schema_Plan_Builder' => __DIR__ . '/../..' . '/includes/domain/schema-plan-builder.php',
+        'Tablesome\\Includes\\Domain\\Synthetic_Entry_Builder' => __DIR__ . '/../..' . '/includes/domain/synthetic-entry-builder.php',
+        'Tablesome\\Includes\\Domain\\Telemetry_Envelope' => __DIR__ . '/../..' . '/includes/domain/telemetry-envelope.php',
+        'Tablesome\\Includes\\Domain\\Telemetry_Sanitizer' => __DIR__ . '/../..' . '/includes/domain/telemetry-sanitizer.php',
+        'Tablesome\\Includes\\Domain\\Telemetry_Schema' => __DIR__ . '/../..' . '/includes/domain/telemetry-schema.php',
+        'Tablesome\\Includes\\Domain\\Trigger_Binding_Parser' => __DIR__ . '/../..' . '/includes/domain/trigger-binding-parser.php',
+        'Tablesome\\Includes\\Domain\\User_Role_Safety' => __DIR__ . '/../..' . '/includes/domain/user-role-safety.php',
+        'Tablesome\\Includes\\Domain\\Write_Outcome' => __DIR__ . '/../..' . '/includes/domain/write-outcome.php',
         'Tablesome\\Includes\\Filters' => __DIR__ . '/../..' . '/includes/filters.php',
         'Tablesome\\Includes\\Freemius_Utils' => __DIR__ . '/../..' . '/includes/freemius-utils.php',
         'Tablesome\\Includes\\Helpers' => __DIR__ . '/../..' . '/includes/helpers.php',
         'Tablesome\\Includes\\Modules\\API_Credentials_Handler' => __DIR__ . '/../..' . '/includes/modules/api-credentials-handler.php',
+        'Tablesome\\Includes\\Modules\\Admin_Onboarding_Presenter' => __DIR__ . '/../..' . '/includes/modules/admin-onboarding-presenter.php',
         'Tablesome\\Includes\\Modules\\Async_Email_Handler' => __DIR__ . '/../..' . '/includes/modules/async-email-handler.php',
         'Tablesome\\Includes\\Modules\\Datatable\\Datatable' => __DIR__ . '/../..' . '/includes/modules/datatable/datatable.php',
         'Tablesome\\Includes\\Modules\\Datatable\\Post' => __DIR__ . '/../..' . '/includes/modules/datatable/post.php',
@@ -113,6 +129,7 @@ class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
         'Tablesome\\Includes\\Modules\\Myque\\TableCatalog' => __DIR__ . '/../..' . '/includes/modules/myque/table-catalog.php',
         'Tablesome\\Includes\\Modules\\OAuth_Health_Monitor' => __DIR__ . '/../..' . '/includes/modules/oauth-health-monitor.php',
         'Tablesome\\Includes\\Modules\\Onboarding' => __DIR__ . '/../..' . '/includes/modules/onboarding.php',
+        'Tablesome\\Includes\\Modules\\Onboarding_Forms_Service' => __DIR__ . '/../..' . '/includes/modules/onboarding-forms-service.php',
         'Tablesome\\Includes\\Modules\\Proxy' => __DIR__ . '/../..' . '/includes/modules/proxy.php',
         'Tablesome\\Includes\\Modules\\Review_Notification' => __DIR__ . '/../..' . '/includes/modules/review-notification.php',
         'Tablesome\\Includes\\Modules\\Tables\\Tables' => __DIR__ . '/../..' . '/includes/modules/tables/tables.php',
@@ -121,6 +138,7 @@ class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
         'Tablesome\\Includes\\Modules\\TablesomeDB\\Transform_Filters_For_Myque' => __DIR__ . '/../..' . '/includes/modules/tablesomedb/transform-filters-for-myque.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\GSheet_Rest_Api' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/gsheet-rest-api.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\Import' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/import.php',
+        'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\Onboarding_Rest_Api' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/onboarding-rest-api.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\Routes' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/routes.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\TablesomeDB_Rest_Api' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/tablesomedb-rest-api.php',
         'Tablesome\\Includes\\Modules\\TablesomeDB_Rest_Api\\Workflow_Rest_Api' => __DIR__ . '/../..' . '/includes/modules/tablesomedb-rest-api/workflow-rest-api.php',
@@ -133,6 +151,7 @@ class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
         'Tablesome\\Includes\\Modules\\Workflow\\Event_Log\\Event_Log_List' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/event-log-list.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Event_Log\\Event_Log_List_Page' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/event-log-list-page.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Event_Log\\Event_Log_Store' => __DIR__ . '/../..' . '/includes/modules/workflow/event-log/event-log-store.php',
+        'Tablesome\\Includes\\Modules\\Workflow\\Form_Table_Lock' => __DIR__ . '/../..' . '/includes/modules/workflow/form-table-lock.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Library' => __DIR__ . '/../..' . '/includes/modules/workflow/library.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Traits\\Cell_Format' => __DIR__ . '/../..' . '/includes/modules/workflow/traits/cell-format.php',
         'Tablesome\\Includes\\Modules\\Workflow\\Traits\\Placeholder' => __DIR__ . '/../..' . '/includes/modules/workflow/traits/placeholder.php',
@@ -143,6 +162,7 @@ class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
         'Tablesome\\Includes\\Modules\\Workflow\\Workflows' => __DIR__ . '/../..' . '/includes/modules/workflow/workflows.php',
         'Tablesome\\Includes\\Pages\\Onboarding' => __DIR__ . '/../..' . '/includes/pages/onboarding.php',
         'Tablesome\\Includes\\Security_Agent' => __DIR__ . '/../..' . '/includes/security-agent.php',
+        'Tablesome\\Includes\\Settings\\Auto_Save_Store' => __DIR__ . '/../..' . '/includes/settings/auto-save-store.php',
         'Tablesome\\Includes\\Settings\\Settings' => __DIR__ . '/../..' . '/includes/settings/settings.php',
         'Tablesome\\Includes\\Settings\\Tablesome_Getter' => __DIR__ . '/../..' . '/includes/settings/getter.php',
         'Tablesome\\Includes\\Settings\\Typography' => __DIR__ . '/../..' . '/includes/settings/typography.php',
@@ -150,6 +170,7 @@ class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
         'Tablesome\\Includes\\Shortcode_Builder\\Fields' => __DIR__ . '/../..' . '/includes/shortcode-builder/fields.php',
         'Tablesome\\Includes\\Shortcode_Builder\\Handler' => __DIR__ . '/../..' . '/includes/shortcode-builder/handler.php',
         'Tablesome\\Includes\\Shortcodes' => __DIR__ . '/../..' . '/includes/shortcodes.php',
+        'Tablesome\\Includes\\Tracking\\Breadcrumbs' => __DIR__ . '/../..' . '/includes/tracking/breadcrumbs.php',
         'Tablesome\\Includes\\Tracking\\Controller' => __DIR__ . '/../..' . '/includes/tracking/controller.php',
         'Tablesome\\Includes\\Tracking\\Dispatcher' => __DIR__ . '/../..' . '/includes/tracking/dispatcher.php',
         'Tablesome\\Includes\\Tracking\\Dispatcher_Mixpanel' => __DIR__ . '/../..' . '/includes/tracking/dispatcher-mixpanel.php',
@@ -217,9 +238,9 @@ class ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083::$prefixDirsPsr4;
-            $loader->classMap = ComposerStaticInit6f964362c6408d5f4b8e72c3388ca083::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInit210da2adba0f2055f5589ec95cf9713e::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInit210da2adba0f2055f5589ec95cf9713e::$prefixDirsPsr4;
+            $loader->classMap = ComposerStaticInit210da2adba0f2055f5589ec95cf9713e::$classMap;
 
         }, null, ClassLoader::class);
     }

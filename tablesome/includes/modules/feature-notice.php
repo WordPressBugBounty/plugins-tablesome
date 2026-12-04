@@ -11,30 +11,37 @@ if (!class_exists('\Tablesome\Includes\Modules\Feature_Notice')) {
     {
         public $dismissed_option_name = 'tablesome_feature_notice_dismissed';
 
-        public $version = '1.3';
+        public $version = '1.3.1';
 
         public $feature_page_url = '';
 
-        public $content = 'Tables load 11× faster and use 96% less server memory.';
+        public $content = 'Turn WordPress form submissions into searchable tables in 1 click.';
+
+        public function get_feature_page_url()
+        {
+            if (!empty($this->feature_page_url)) {
+                return $this->feature_page_url;
+            }
+            return admin_url('edit.php?post_type=' . TABLESOME_CPT . '&page=tablesome-onboarding');
+        }
 
         public function init()
         {
             $this->click_handler();
 
-            $url = $this->get_feature_notice_dismissal_url();
-
             if ($this->can_show_the_notice()) {
                 add_action('admin_notices', array($this, 'print_feature_notice'));
             }
-
-            // add_action('admin_notices', array($this, 'print_feature_notice'));
         }
 
-        public function can_show_the_notice()
+        public function can_show_the_notice($current_version = null)
         {
+            $effective_version = ($current_version !== null && is_scalar($current_version) && trim((string) $current_version) !== '')
+                ? (string) $current_version
+                : TABLESOME_VERSION;
             $dismissed_version = get_option($this->dismissed_option_name);
 
-            if (!$dismissed_version || (version_compare(TABLESOME_VERSION, $this->version, '>=') && version_compare($this->version, $dismissed_version, '>'))) {
+            if (!$dismissed_version || (version_compare($effective_version, $this->version, '>=') && version_compare($this->version, $dismissed_version, '>'))) {
                 return true;
             }
 
@@ -57,13 +64,13 @@ if (!class_exists('\Tablesome\Includes\Modules\Feature_Notice')) {
 
             $html = '<div class="tablesome__notice tablesome__notice--feature notice is-dismissible tablesome-rounded">';
 
-            $html .= '<img class="tablesome__notice__logo tablesome__notice__logo--small" src="' . TABLESOME_URL . '/assets/images/icon-256x256.jpg" alt="Tablesome Logo">';
+            $html .= '<img class="tablesome__notice__logo tablesome__notice__logo--small" src="' . esc_url(TABLESOME_URL . 'assets/images/icon-256x256.jpg') . '" alt="Tablesome Logo">';
             // content
             $html .= '<div class="tablesome__notice__content">';
             $html .= '<span class="tablesome-font-bold tablesome-mr-1">Tablesome ' . esc_html($this->version) . ':</span> ' . $this->get_content();
             $html .= '</div>';
 
-            $html .= '<a role="button" class="notice-dismiss tablesome-no-underline" href="' . $url . '"></a>';
+            $html .= '<a role="button" class="notice-dismiss tablesome-no-underline" href="' . esc_url($url) . '"></a>';
             $html .= '</div>';
             // echo tablesome_wp_kses($html);
 
@@ -73,9 +80,10 @@ if (!class_exists('\Tablesome\Includes\Modules\Feature_Notice')) {
 
         public function get_content()
         {
-            $content = $this->content;
-            if (!empty($this->feature_page_url)) {
-                $content .= '<a class="tablesome__notice__button tablesome__featureLinkButton" href="' . $this->feature_page_url . '" target="_blank">See Product Updates</a>';
+            $content = esc_html($this->content);
+            $url = $this->get_feature_page_url();
+            if (!empty($url)) {
+                $content .= ' <a class="tablesome__notice__button tablesome__featureLinkButton" href="' . esc_url($url) . '">' . esc_html__('Try 1-Click Form Setup', 'tablesome') . '</a>';
             }
             return $content;
         }
@@ -85,7 +93,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Feature_Notice')) {
             $notice_dismissed = isset($_GET['tablesome_feature_notice_dismissed']) ? esc_url($_GET['tablesome_feature_notice_dismissed']) : false;
 
             if ($notice_dismissed) {
-                update_option($this->dismissed_option_name, TABLESOME_VERSION);
+                update_option($this->dismissed_option_name, $this->version);
                 global $pluginator_security_agent;
                 $escape_uri = $pluginator_security_agent->remove_query_arg(array('tablesome_feature_notice_dismissed'));
                 // $escape_uri = esc_url($escape_uri);
@@ -112,12 +120,20 @@ if (!class_exists('\Tablesome\Includes\Modules\Feature_Notice')) {
                 wp_die();
             }
 
-            update_option($this->dismissed_option_name, TABLESOME_VERSION);
+            if (!current_user_can('manage_options')) {
+                wp_send_json_error(array(
+                    'message' => 'Insufficient permissions.',
+                    'code' => 'forbidden',
+                ), 403);
+                wp_die();
+            }
+
+            update_option($this->dismissed_option_name, $this->version);
 
             $response = array(
                 'status' => 'success',
                 'data' => array(
-                    'url' => $this->feature_page_url,
+                    'url' => $this->get_feature_page_url(),
                 ),
             );
 

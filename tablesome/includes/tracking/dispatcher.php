@@ -7,6 +7,10 @@ if (!defined('ABSPATH')) {
 }
 
 if (!class_exists('\Tablesome\Includes\Tracking\Dispatcher')) {
+    /**
+     * Legacy Amplitude dispatcher kept as a backward-compatible no-op.
+     * Amplitude telemetry is sunset; zero HTTP requests may be sent to Amplitude.
+     */
     class Dispatcher
     {
         public $errors = array();
@@ -14,20 +18,11 @@ if (!class_exists('\Tablesome\Includes\Tracking\Dispatcher')) {
 
         public $api_url = 'https://api2.amplitude.com/2/httpapi';
 
-        // protected $api_key = '1606677b0a274d70003d5b8640c83d58'; /** Test API Key */
+        protected $api_key = '';
 
-        protected $api_key = '1beb3c4f76b14e9b69c131083ea92c58'; /** Prod API Key */
-
-        public function __construct($data)
+        public function __construct($data = array())
         {
-            $this->data = $data;
-
-            $this->set_defaults();
-        }
-
-        private function set_defaults()
-        {
-            $this->data['api_key'] = $this->api_key;
+            $this->data = is_array($data) ? $data : array();
         }
 
         protected function get_headers()
@@ -38,29 +33,14 @@ if (!class_exists('\Tablesome\Includes\Tracking\Dispatcher')) {
             );
         }
 
+        /**
+         * Amplitude sunset: intentionally performs zero HTTP requests.
+         *
+         * @return false
+         */
         public function send()
         {
-            if (empty($this->data) || count($this->data) == 0) {
-                return;
-            }
-
-            $headers = $this->get_headers();
-            $response = wp_remote_post($this->api_url, array(
-                'method' => 'POST',
-                'headers' => $headers,
-                'body' => wp_json_encode($this->data),
-            ));
-
-            if (is_wp_error($response) || 200 !== wp_remote_retrieve_response_code($response)) {
-                return false;
-            }
-
-            $response = json_decode(wp_remote_retrieve_body($response), true);
-            if (!is_array($response)) {
-                return false;
-            }
-            return $response;
+            return false;
         }
-
     }
 }

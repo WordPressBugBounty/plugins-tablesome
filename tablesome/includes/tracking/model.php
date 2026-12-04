@@ -2,6 +2,11 @@
 
 namespace Tablesome\Includes\Tracking;
 
+use Tablesome\Includes\Domain\Form_Ref;
+use Tablesome\Includes\Domain\Onboarding_Attribution_SM;
+use Tablesome\Includes\Domain\Trigger_Binding_Parser;
+use Tablesome\Includes\Modules\Onboarding_Forms_Service;
+
 if (!defined('ABSPATH')) {
     exit; // Exit if accessed directly.
 }
@@ -9,6 +14,19 @@ if (!defined('ABSPATH')) {
 if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
     class Model
     {
+        const SUPPORTED_FORM_INTEGRATIONS = array(
+            'cf7',
+            'wpforms',
+            'elementor',
+            'fluent',
+            'forminator',
+            'gravity',
+        );
+
+        const ELEMENTOR_FORMS_TRANSIENT = Onboarding_Forms_Service::ELEMENTOR_FORMS_TRANSIENT;
+        const ELEMENTOR_FORMS_CACHE_TTL = 300;
+        const ELEMENTOR_FORMS_QUERY_LIMIT = 50;
+
         public function get_data()
         {
             $tables = $this->get_tables();
@@ -19,8 +37,6 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
             $table_collection_data = $this->get_table_collection_data($args);
             $table_features = $this->get_table_features($tables);
             $workflow_events = $this->get_workflow_events($tables);
-
-            // $themes_and_plguins_data = $this->get_themes_and_plugins_data();
 
             $data = array_merge($data, $table_collection_data, $table_features, $workflow_events);
 
@@ -66,20 +82,19 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
         public function get_required_fields()
         {
             return array(
-                // "num_of_records_per_page",
-                // "show_serial_number_column",
                 "search",
-                // "hide_table_header",
-                // "sorting",
                 "filters",
                 "mobile_layout_mode",
                 "style_disable",
-                // "min_column_width",
             );
         }
 
         public function get_required_fields_data_from_setting($data)
         {
+            if (!is_array($data)) {
+                return array();
+            }
+
             $required_fields = $this->get_required_fields();
 
             foreach ($data as $key => $value) {
@@ -90,42 +105,236 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
             return $data;
         }
 
-        public function get_user_props()
+        /**
+         * Zero-PII, null-safe user/site metadata properties.
+         *
+         * @param array<string, mixed> $context
+         * @return array<string, mixed>
+         */
+        public function get_user_props(array $context = array())
         {
-            $fs_utils = new \Tablesome\Includes\Freemius_Utils();
-            $fs_collection_props = $fs_utils->get_collection_props();
-            $props = array();
-            $props['plan'] = $fs_collection_props['plan'];
-            $props['wp_version'] = $fs_collection_props['wp_version'];
-            $props['php_version'] = $fs_collection_props['php_version'];
-            $props['site_url'] = $fs_collection_props['site_url'];
-            $props['email'] = $fs_collection_props['email'];
-            $current_user = wp_get_current_user();
-            if (isset($current_user) && !empty($current_user)) {
-                $data = isset($current_user->data) ? $current_user->data : null;
-                $props['login_name'] = isset($data->user_login) ? $data->user_login : '';
+            $event_handler = new \Tablesome\Includes\Tracking\Event();
+            $props = $event_handler->get_general_properties($context);
+
+            $current_user = function_exists('wp_get_current_user') ? wp_get_current_user() : null;
+            if (is_object($current_user) && isset($current_user->roles) && is_array($current_user->roles)) {
                 $props['role'] = isset($current_user->roles[0]) ? $current_user->roles[0] : '';
             }
+
             return $props;
         }
 
-        public function get_browser_name($user_agent)
+        public function get_browser_name($user_agent = '')
         {
-            if (strpos($user_agent, 'Opera') || strpos($user_agent, 'OPR/')) {
+            if (!is_string($user_agent) || $user_agent === '') {
+                return 'Other';
+            }
+
+            if (strpos($user_agent, 'Opera') !== false || strpos($user_agent, 'OPR/') !== false) {
                 return 'Opera';
-            } elseif (strpos($user_agent, 'Edge')) {
+            } elseif (strpos($user_agent, 'Edge') !== false) {
                 return 'Edge';
-            } elseif (strpos($user_agent, 'Chrome')) {
+            } elseif (strpos($user_agent, 'Chrome') !== false) {
                 return 'Chrome';
-            } elseif (strpos($user_agent, 'Safari')) {
+            } elseif (strpos($user_agent, 'Safari') !== false) {
                 return 'Safari';
-            } elseif (strpos($user_agent, 'Firefox')) {
+            } elseif (strpos($user_agent, 'Firefox') !== false) {
                 return 'Firefox';
-            } elseif (strpos($user_agent, 'MSIE') || strpos($user_agent, 'Trident/7')) {
+            } elseif (strpos($user_agent, 'MSIE') !== false || strpos($user_agent, 'Trident/7') !== false) {
                 return 'Internet Explorer';
             }
 
             return 'Other';
+        }
+
+        /**
+         * Collect active supported forms count and builders safely across the 6 supported integrations.
+         *
+         * @return array<string, mixed>
+         */
+        public function get_supported_forms_summary()
+        {
+            $summary = (new Onboarding_Forms_Service())->get_supported_forms_summary();
+
+            $filtered = apply_filters('tablesome/supported_forms_summary', $summary);
+            if (!is_array($filtered)) {
+                return $summary;
+            }
+
+            $filtered_forms = isset($filtered['forms']) && is_array($filtered['forms']) ? $filtered['forms'] : $summary['forms'];
+            $filtered_builders = isset($filtered['detected_builders']) && is_array($filtered['detected_builders'])
+                ? array_values(array_unique(array_map('strval', $filtered['detected_builders'])))
+                : $summary['detected_builders'];
+            $filtered_count = isset($filtered['supported_forms_count']) && is_numeric($filtered['supported_forms_count'])
+                ? max(0, (int) $filtered['supported_forms_count'])
+                : count($filtered_forms);
+
+            return array(
+                'supported_forms_count' => $filtered_count,
+                'detected_builders' => $filtered_builders,
+                'forms' => $filtered_forms,
+            );
+        }
+
+        /**
+         * Collect zero-PII Loop 1 metrics (non-sample tables, captured rows, form bindings, unsupported builders).
+         *
+         * @return array<string, mixed>
+         */
+        public function get_loop_metrics()
+        {
+            $exclude_args = $this->get_exclude_tables_args();
+            $post_args = array(
+                'post_type' => TABLESOME_CPT,
+                'numberposts' => -1,
+                'post_status' => array('publish', 'private'),
+            );
+            if (!empty($exclude_args['post__not_in'])) {
+                $post_args['post__not_in'] = $exclude_args['post__not_in'];
+            }
+            $tables = get_posts($post_args);
+            $tables = is_array($tables) ? $tables : array();
+
+            $myque = new \Tablesome\Includes\Modules\Myque\Myque();
+            $catalog = new \Tablesome\Includes\Modules\Myque\TableCatalog();
+            $is_premium = (bool) apply_filters(
+                'tablesome/form_binding_is_premium',
+                function_exists('can_use_tablesome_premium') ? can_use_tablesome_premium() : false
+            );
+
+            $onboarding = new Onboarding_Forms_Service();
+            $captured_rows_count = 0;
+            $linked_form_tables_count = 0;
+            $live_verified_form_tables_count = 0;
+            $table_meta_rows = array();
+
+            foreach ($tables as $table) {
+                $table_id = isset($table->ID) ? (int) $table->ID : 0;
+                if ($table_id <= 0) {
+                    continue;
+                }
+
+                $row_count = $this->records_table_exists($table_id, $catalog) ? max(0, (int) $myque->get_row_count($table_id)) : 0;
+                $real_row_count = max(0, $row_count - (int) ($onboarding->resolve_active_test_record_id($table_id) > 0));
+                $captured_rows_count += $real_row_count;
+
+                $triggers_meta = get_tablesome_table_triggers($table_id);
+                $table_meta_rows[] = array(
+                    'table_id' => $table_id,
+                    'row_count' => $row_count,
+                    'triggers' => $triggers_meta,
+                );
+
+                if ($this->table_has_active_form_add_row($triggers_meta, $is_premium)) {
+                    $linked_form_tables_count++;
+                    if ($real_row_count > 0) {
+                        $live_verified_form_tables_count++;
+                    }
+                }
+            }
+
+            $forms_summary = $this->get_supported_forms_summary();
+            $unverified_forms_count = 0;
+            $forms = $forms_summary['forms'];
+
+            if (!empty($forms)) {
+                foreach ($forms as $form) {
+                    if (!is_array($form) || empty($form['integration']) || !isset($form['id'])) {
+                        continue;
+                    }
+                    $ref = new Form_Ref(
+                        (string) $form['integration'],
+                        (string) $form['id'],
+                        isset($form['title']) ? (string) $form['title'] : ''
+                    );
+                    $snapshot = Trigger_Binding_Parser::inspect_many($table_meta_rows, $ref, $is_premium);
+                    if (!$snapshot->is_linked()) {
+                        $unverified_forms_count++;
+                    }
+                }
+            } elseif ($forms_summary['supported_forms_count'] > 0) {
+                $unverified_forms_count = max(0, $forms_summary['supported_forms_count'] - $linked_form_tables_count);
+            }
+
+            return array(
+                'tables_count' => count($tables),
+                'preexisting_tables_count' => count($tables),
+                'linked_form_tables_count' => $linked_form_tables_count,
+                'live_verified_form_tables_count' => $live_verified_form_tables_count,
+                'captured_rows_count' => $captured_rows_count,
+                'captured_rows_bucket' => Onboarding_Attribution_SM::bucket_captured_rows($captured_rows_count),
+                'supported_forms_count' => $forms_summary['supported_forms_count'],
+                'unverified_forms_count' => $unverified_forms_count,
+                'detected_builders' => $forms_summary['detected_builders'],
+                'unmatched_builders' => Breadcrumbs::detect_unsupported_builders(),
+            );
+        }
+
+        /**
+         * Probe whether a table's physical or temporary records table exists without emitting SQL errors.
+         *
+         * @param int                                              $table_id
+         * @param \Tablesome\Includes\Modules\Myque\TableCatalog $catalog
+         * @return bool
+         */
+        private function records_table_exists($table_id, \Tablesome\Includes\Modules\Myque\TableCatalog $catalog)
+        {
+            global $wpdb;
+            $table_name = $catalog->get_table_name($table_id);
+            if ($table_name === '') {
+                return false;
+            }
+
+            $table_name_escaped = esc_sql($table_name);
+            $sql = $wpdb->prepare('SELECT 1 FROM %1s LIMIT 0', $table_name_escaped);
+            if (!is_string($sql) || $sql === '') {
+                return false;
+            }
+
+            $suppress = $wpdb->suppress_errors(true);
+            $prev_error = $wpdb->last_error;
+            $wpdb->last_error = '';
+            $wpdb->query($sql);
+            $exists = ($wpdb->last_error === '');
+            $wpdb->last_error = $prev_error;
+            $wpdb->suppress_errors($suppress);
+
+            return $exists;
+        }
+
+        /**
+         * @param mixed $triggers_meta
+         * @param bool  $is_premium
+         * @return bool
+         */
+        private function table_has_active_form_add_row($triggers_meta, $is_premium = false)
+        {
+            if (!is_array($triggers_meta) || empty($triggers_meta)) {
+                return false;
+            }
+
+            foreach ($triggers_meta as $trigger) {
+                if (!is_array($trigger)) {
+                    continue;
+                }
+                $integration = isset($trigger['integration']) && is_scalar($trigger['integration'])
+                    ? strtolower(trim((string) $trigger['integration']))
+                    : '';
+                $form_id = isset($trigger['form_id']) && is_scalar($trigger['form_id'])
+                    ? trim((string) $trigger['form_id'])
+                    : '';
+                if ($form_id === '' || !in_array($integration, self::SUPPORTED_FORM_INTEGRATIONS, true)) {
+                    continue;
+                }
+
+                $target = new Form_Ref($integration, $form_id, '');
+                $snapshot = Trigger_Binding_Parser::inspect($triggers_meta, $target, 1, 0, (bool) $is_premium);
+                if ($snapshot->is_linked()) {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         public function get_differentiated_data($current_events_data)
@@ -216,8 +425,6 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
             $events['triggers_collection'] = $integration_counts['triggers_collection'];
             $events['actions_collection'] = $integration_counts['actions_collection'];
 
-            // error_log('$integration_counts : ' . print_r($integration_counts, true));
-
             return $events;
         }
 
@@ -296,7 +503,6 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
                         if (isset($actions_collection[$action_integration_name][$action_name])) {
                             $actions_collection[$action_integration_name][$action_name]++;
                         }
-
                     }
                 }
             }
@@ -391,6 +597,7 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
             $tables = get_posts(array('post_type' => TABLESOME_CPT, 'numberposts' => -1));
             return $tables;
         }
+
         private function get_add_row_action_auto_mapping_off_count($table_triggersmeta, $add_row_action_auto_mapping_off_count)
         {
             if (!isset($table_triggersmeta) || empty($table_triggersmeta)) {
@@ -411,5 +618,4 @@ if (!class_exists('\Tablesome\Includes\Tracking\Model')) {
             return $add_row_action_auto_mapping_off_count;
         }
     }
-
 }

@@ -336,7 +336,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
         }
 
-        public function dispatch_mixpanel_event($params)
+        public function dispatch_mixpanel_event($params, $response_status = null)
         {
 
             $event_params = [];
@@ -354,7 +354,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             $event_params = $this->update_display_settings($params, $event_params);
             $event_params = $this->update_style_settings($params, $event_params);
 
-            $event_params['table_id'] = $params['table_id'];
+            $event_params['table_id'] = isset($params['table_id']) ? $params['table_id'] : 0;
             $event_params['mode'] = isset($params['mode']) ? $params['mode'] : '';
             $event_params['triggers_count'] = $this->count_items($params, 'triggers');
             $event_params['columns_count'] = $this->count_items($params, 'columns');
@@ -362,12 +362,111 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             $event_params['update_type'] = isset($params['update_type']) ? $params['update_type'] : 'edit';
             $event_params['origin_location'] = isset($params['origin_location']) ? $params['origin_location'] : 'backend';
             // Send Response
-            $event_params['response_status'] = $this->response['status'];
+            if ($response_status !== null) {
+                $event_params['response_status'] = (string) $response_status;
+            } else {
+                $event_params['response_status'] = isset($this->response['status']) ? $this->response['status'] : '';
+            }
             $dispatcher = new \Tablesome\Includes\Tracking\Dispatcher_Mixpanel();
 
             $dispatcher->send_single_event('tablesome_table_save', $event_params);
 
             // error_log('dispatch_mixpanel_event() event_params : ' . print_r($event_params, true));
+        }
+
+        /**
+         * Queue Mixpanel dispatch when running inside a Sheets publication lock, or dispatch immediately otherwise.
+         *
+         * @param array<string, mixed>                  $params
+         * @param string|null                           $response_status
+         * @param array<int, array<string, mixed>>|null $pending_telemetry
+         * @return void
+         */
+        private function record_or_dispatch_mixpanel_event($params, $response_status = null, ?array &$pending_telemetry = null)
+        {
+            $resolved_status = $response_status !== null
+                ? (string) $response_status
+                : (isset($this->response['status']) ? (string) $this->response['status'] : '');
+
+            if ($pending_telemetry !== null) {
+                $pending_telemetry[] = array(
+                    'params' => $params,
+                    'response_status' => $resolved_status,
+                );
+                return;
+            }
+
+            $this->dispatch_mixpanel_event($params, $resolved_status);
+        }
+
+        /**
+         * Flush deferred Mixpanel events after releasing the Sheets publication lock.
+         *
+         * @param array<int, array<string, mixed>> $pending_telemetry
+         * @return void
+         */
+        private function flush_pending_mixpanel_events(array $pending_telemetry)
+        {
+            foreach ($pending_telemetry as $event) {
+                $this->dispatch_mixpanel_event($event['params'], $event['response_status']);
+            }
+        }
+
+        /**
+         * Populate triggers from stored postmeta when omitted on record-only saves so triggers_count stays accurate.
+         *
+         * @param array<string, mixed> $params
+         * @param bool                 $when_empty
+         * @return array<string, mixed>
+         */
+        private function populate_existing_triggers(array $params, $when_empty = false)
+        {
+            $should_populate = $when_empty
+                ? empty($params['triggers'])
+                : !array_key_exists('triggers', $params);
+            if (!$should_populate) {
+                return $params;
+            }
+
+            $table_id = isset($params['table_id']) ? (int) $params['table_id'] : 0;
+            if ($table_id <= 0 || !function_exists('get_tablesome_table_triggers')) {
+                return $params;
+            }
+
+            $existing_triggers = \get_tablesome_table_triggers($table_id);
+            $params['triggers'] = is_array($existing_triggers) ? $existing_triggers : array();
+            return $params;
+        }
+
+        /**
+         * Identify post-auth persistence/schema failures that should emit failed tablesome_table_save telemetry (excluding 403 auth denials).
+         *
+         * @param \WP_Error $error
+         * @return bool
+         */
+        private function is_persistence_failure_error(\WP_Error $error)
+        {
+            $code = (string) $error->get_error_code();
+            if ($code === 'UNAUTHORIZED') {
+                return false;
+            }
+
+            $data = $error->get_error_data();
+            if (is_array($data) && isset($data['status']) && (int) $data['status'] === 403) {
+                return false;
+            }
+
+            return in_array($code, array(
+                'SCHEMA_ENSURE_FAILED',
+                'TABLE_METADATA_SAVE_FAILED',
+                'TABLE_TRIGGERS_SAVE_FAILED',
+                'SCHEMA_RESET_FAILED',
+                'SCHEMA_CLEANUP_FAILED',
+                'INSERT_FAILED',
+                'UPDATE_FAILED',
+                'DELETE_FAILED',
+                'RECORDS_UNAVAILABLE',
+            ), true);
         }
 
         public function count_items($params, $key)
@@ -421,9 +520,10 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
         public function update_records_count($params, $event_params)
         {
-            $event_params['records_updated_count'] = isset($params['recordsData']) && isset($params['recordsData']['records_updated']) ? count($params['recordsData']['records_updated']) : 0;
-            $event_params['records_deleted_count'] = isset($params['recordsData']) && isset($params['recordsData']['records_deleted']) ? count($params['recordsData']['records_deleted']) : 0;
-            $event_params['records_inserted_count'] = isset($params['recordsData']) && isset($params['recordsData']['records_deleted']) ? count($params['recordsData']['records_inserted']) : 0;
+            $records_data = isset($params['recordsData']) && is_array($params['recordsData']) ? $params['recordsData'] : $params;
+            $event_params['records_updated_count'] = isset($records_data['records_updated']) && is_array($records_data['records_updated']) ? count($records_data['records_updated']) : 0;
+            $event_params['records_deleted_count'] = isset($records_data['records_deleted']) && is_array($records_data['records_deleted']) ? count($records_data['records_deleted']) : 0;
+            $event_params['records_inserted_count'] = isset($records_data['records_inserted']) && is_array($records_data['records_inserted']) ? count($records_data['records_inserted']) : 0;
 
             $event_params['records_count'] = $event_params['records_updated_count'] + $event_params['records_deleted_count'] + $event_params['records_inserted_count'];
 
@@ -465,6 +565,9 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                     }
 
                     foreach ($trigger['actions'] as $action) {
+                        if (!is_array($action) || !isset($action['action_id'])) {
+                            continue;
+                        }
                         $action_id = $action['action_id'];
                         $action_name = $this->workflow_library->get_action_name($action_id);
                         // $event_params['action_names'][] = $action_name;
@@ -508,12 +611,15 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             if (!$access->can_manage_table($table_id)) {
                 return $this->get_rest_error('UNAUTHORIZED');
             }
-            return $this->datatable->with_published_sheet($table_id, function () use ($params, $table_id) {
+            $pending_telemetry = array();
+            $response = $this->datatable->with_published_sheet($table_id, function () use ($params, $table_id, &$pending_telemetry) {
                 if (!Datatable::is_sheet_table($table_id) || !$this->matches_sheet_publication($params, $table_id)) {
                     return Datatable::sheet_changed();
                 }
-                return $this->save_table_data($params);
+                return $this->save_table_data($params, $pending_telemetry);
             });
+            $this->flush_pending_mixpanel_events($pending_telemetry);
+            return $response;
         }
 
         private function matches_sheet_publication(array $body, $table_id)
@@ -523,7 +629,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 && ($body['sheet_schema'] ?? null) === Datatable::sheet_schema((array) ($data['columns'] ?? []));
         }
 
-        private function save_table_data($params)
+        private function save_table_data($params, ?array &$pending_telemetry = null)
         {
             // Debug logging - only enable with TABLESOME_DEBUG_LARGE_TABLES constant
             if (defined('TABLESOME_DEBUG_LARGE_TABLES') && TABLESOME_DEBUG_LARGE_TABLES === true) {
@@ -579,7 +685,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                         'error_code' => 'UNAUTHORIZED',
                         'message' => $this->get_error_message('UNAUTHORIZED'),
                     );
-                    return $this->send_response($params);
+                    return $this->send_response($params, $pending_telemetry);
                 }
 
                 // Table access is verified above, so the CPT page and imports get backend record authority.
@@ -613,7 +719,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                     $params['update_type'] = 'create';
 
                     if ($params['table_id'] == 0 || empty($params['table_id'])) {
-                        return $this->send_response($params);
+                        return $this->send_response($params, $pending_telemetry);
                     }
 
                     // Prepare settings in memory until the schema can support them.
@@ -704,11 +810,17 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             }
 
             // CRUD Records (update table records)
+            if ($settings === null) {
+                $params = $this->populate_existing_triggers($params, true);
+            }
             $params['recordsData']['table_id'] = $params['table_id'];
             $update_result = $this->update_table_records($params['recordsData'], $settings);
 
             // Handle WP_Error from update_table_records
             if (\is_wp_error($update_result)) {
+                if ($this->is_persistence_failure_error($update_result)) {
+                    $this->record_or_dispatch_mixpanel_event($params, 'failed', $pending_telemetry);
+                }
                 return $update_result; // Return WP_Error directly for REST API to handle
             }
             
@@ -717,7 +829,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             // error_log('save_table() $params[recordsData] : ' . print_r($params['recordsData'], true));
             // error_log('save_table() $this->response : ' . print_r($this->response, true));
 
-            return $this->send_response($params);
+            return $this->send_response($params, $pending_telemetry);
         }
 
         /**
@@ -744,7 +856,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             return true;
         }
 
-        public function send_response($params)
+        public function send_response($params, ?array &$pending_telemetry = null)
         {
             // Handle WP_Error
             if (\is_wp_error($this->response)) {
@@ -766,8 +878,11 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
 
             // error_log('response: ' . print_r($this->response, true));
 
-            // Dispatch to Mixpanel
-            $this->dispatch_mixpanel_event($params);
+            // Dispatch to Mixpanel (skip 403 authorization denials)
+            $is_unauthorized = isset($this->response['error_code']) && $this->response['error_code'] === 'UNAUTHORIZED';
+            if (!$is_unauthorized) {
+                $this->record_or_dispatch_mixpanel_event($params, null, $pending_telemetry);
+            }
             
             // Return proper HTTP status code based on response status
             $response = \rest_ensure_response($this->response);
@@ -1095,13 +1210,17 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
         public function update_table_records_rest($request)
         {
             $params = $request->get_params();
+            $params = $this->populate_existing_triggers($params);
             $update_result = $this->update_table_records($params);
-            
+
             // Handle WP_Error from update_table_records
             if (\is_wp_error($update_result)) {
+                if ($this->is_persistence_failure_error($update_result)) {
+                    $this->dispatch_mixpanel_event($params, 'failed');
+                }
                 return $update_result; // Return WP_Error directly for REST API to handle
             }
-            
+
             $this->response = $update_result;
             return $this->send_response($params);
         }
@@ -1150,24 +1269,30 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
                 return new \WP_Error('EXPIRED_RECORD_BATCH', __('This save request has expired. Reload the table to check its status.', 'tablesome'), ['status' => 409]);
             }
 
-            $save = function ($sheet_changed = false) use ($params, $request, $batch_id, $created, $oldest) {
+            $params = $this->populate_existing_triggers($params);
+
+            $pending_telemetry = array();
+            $save = function ($sheet_changed = false) use ($params, $request, $batch_id, $created, $oldest, &$pending_telemetry) {
                 $prepared = $this->prepare_records_request($params, true);
                 if (\is_wp_error($prepared)) {
                     return $prepared;
                 }
 
-                return $this->apply_window_batch($prepared, $request->get_body(), $batch_id, $created, $oldest, $sheet_changed);
+                return $this->apply_window_batch($prepared, $request->get_body(), $batch_id, $created, $oldest, $sheet_changed, $pending_telemetry);
             };
             $table_id = $params['table_id'];
             if (!isset($body['sheet_schema']) && !Datatable::is_sheet_table($table_id)) {
-                return $save();
+                $response = $save();
+            } else {
+                $response = $this->datatable->with_published_sheet($table_id, function () use ($table_id, $body, $save) {
+                    return $save(!Datatable::is_sheet_table($table_id) || !$this->matches_sheet_publication($body, $table_id));
+                });
             }
-            return $this->datatable->with_published_sheet($table_id, function () use ($table_id, $body, $save) {
-                return $save(!Datatable::is_sheet_table($table_id) || !$this->matches_sheet_publication($body, $table_id));
-            });
+            $this->flush_pending_mixpanel_events($pending_telemetry);
+            return $response;
         }
 
-        private function apply_window_batch($params, $body, $batch_id, $created, $oldest, $sheet_changed)
+        private function apply_window_batch($params, $body, $batch_id, $created, $oldest, $sheet_changed, ?array &$pending_telemetry = null)
         {
             global $wpdb;
 
@@ -1217,6 +1342,13 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_
             )) !== 1) {
                 return $this->unconfirmed_window_batch();
             }
+
+            if (!\is_wp_error($result)) {
+                $this->record_or_dispatch_mixpanel_event($params, isset($result['status']) ? (string) $result['status'] : 'success', $pending_telemetry);
+            } elseif ($this->is_persistence_failure_error($result)) {
+                $this->record_or_dispatch_mixpanel_event($params, 'failed', $pending_telemetry);
+            }
+
             $response->set_data($data);
             $response->header('Cache-Control', 'private, no-store');
             return $response;

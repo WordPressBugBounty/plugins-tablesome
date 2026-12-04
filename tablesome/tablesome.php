@@ -5,7 +5,7 @@ Plugin Name: Tablesome
 Plugin URI: https://tablesomewp.com/
 Description: Powerful Tables + Form Automations. Save, Edit, Display (frontend) & Export Form entries, integrate with Notion, Redirection for Forms. Supports Contact Form 7, WPForms, Gravity Forms, Fluent, Elementor and more
 Author: Pauple
-Version: 1.3.0
+Version: 1.3.1
 Requires PHP: 7.4
 Author URI: http://pauple.com
 Network: False
@@ -19,7 +19,20 @@ if (!defined('ABSPATH')) {
 }
 
 if (function_exists('tablesome_fs')) {
-    tablesome_fs()->set_basename(true, __FILE__);
+    // The first edition supplies the SDK configuration. Register this file as its counterpart.
+    if (function_exists('fs_dynamic_init')) {
+        $tablesome_bind_counterpart = static function () {
+            $tablesome_sdk = tablesome_fs();
+            $tablesome_sdk->set_basename(!$tablesome_sdk->is_premium(), __FILE__);
+        };
+
+        if (did_action('init')) {
+            $tablesome_bind_counterpart();
+        } else {
+            add_action('init', $tablesome_bind_counterpart);
+        }
+        unset($tablesome_bind_counterpart);
+    }
 } else {
     if (!class_exists('Tablesome_Plugin')) {
         class Tablesome_Plugin
@@ -47,7 +60,7 @@ if (function_exists('tablesome_fs')) {
             {
 
                 $constants = [
-                    'TABLESOME_VERSION' => '1.3.0',
+                    'TABLESOME_VERSION' => '1.3.1',
                     'TABLESOME_DOMAIN' => 'tablesome',
                     'TABLESOME_CPT' => 'tablesome_cpt',
                     'TABLESOME__FILE__' => __FILE__,
@@ -69,7 +82,7 @@ if (function_exists('tablesome_fs')) {
 
                     /** policies */
                     'TABLESOME_MAX_RECORDS_TO_READ' => 20000,
-                    'TABLESOME_MAX_COLUMNS_TO_READ' => 35,
+                    'TABLESOME_MAX_COLUMNS_TO_READ' => 60,
                     'TABLESOME_BATCH_SIZE' => 2000,
 
                     /*** pagination */

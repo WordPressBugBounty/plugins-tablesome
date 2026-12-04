@@ -50,10 +50,14 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Fluent')) {
             return self::$instance;
         }
 
+        public static function is_active()
+        {
+            return function_exists('wpFluent')
+                && (defined('FLUENTFORM') || defined('FLUENTFORM_VERSION') || function_exists('fluentFormApi'));
+        }
+
         public function get_config()
         {
-
-            $is_active = function_exists('wpFluent') ? true : false;
             return array(
                 'integration' => 'fluent',
                 'integration_label' => __('Fluent Forms', 'tablesome'),
@@ -61,7 +65,7 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Fluent')) {
                 'trigger_id' => 7,
                 'trigger_label' => __('On Form Submit', 'tablesome'),
                 'trigger_type' => 'forms',
-                'is_active' => $is_active,
+                'is_active' => self::is_active(),
                 'is_premium' => "no",
                 'hooks' => array(
                     array(
@@ -91,7 +95,7 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Fluent')) {
 
         public function get_posts()
         {
-            $exists = function_exists('wpFluent') && method_exists(wpFluent()->table('fluentform_forms'), 'get');
+            $exists = self::is_active() && method_exists(wpFluent()->table('fluentform_forms'), 'get');
             if (!$exists) {
                 return [];
             }
@@ -117,14 +121,27 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Fluent')) {
 
         public function get_post_fields($id, array $args = array())
         {
-            if (!function_exists('wpFluent')) {
+            if (!function_exists('wpFluent') || !function_exists('fluentFormApi')) {
+                return [];
+            }
+
+            if (empty($id) || !is_numeric($id)) {
+                return [];
+            }
+
+            $form_row = wpFluent()->table('fluentform_forms')->where('id', (int) $id)->first();
+            if (empty($form_row) || !is_object($form_row) || empty($form_row->form_fields)) {
                 return [];
             }
 
             $formApi = fluentFormApi('forms')->form($id);
+            if (!is_object($formApi) || !method_exists($formApi, 'fields')) {
+                return [];
+            }
+
             $form = $formApi->fields();
 
-            if (!isset($form["fields"]) || empty($form["fields"])) {
+            if (!is_array($form) || !isset($form["fields"]) || empty($form["fields"])) {
                 return [];
             }
 
@@ -222,8 +239,8 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Fluent')) {
                 return false;
             }
 
-            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : 0;
-            if (isset($trigger_data['form_id']) && $trigger_data['form_id'] == $trigger_source_id) {
+            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : '';
+            if (isset($trigger_data['form_id']) && $trigger_source_id !== '' && trim((string) $trigger_data['form_id']) === trim((string) $trigger_source_id)) {
                 return true;
             }
             return false;

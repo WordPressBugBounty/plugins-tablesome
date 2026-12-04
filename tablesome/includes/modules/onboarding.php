@@ -21,13 +21,88 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
         public function init()
         {
             $this->create_email_logs_table();
-            $this->create_sample_table();
+        }
+
+        public static function email_logs_table_ids()
+        {
+            $ids = array('publish' => 0, 'draft' => 0);
+            $tables = get_posts(array(
+                'post_type' => TABLESOME_CPT,
+                'post_status' => array('publish', 'draft'),
+                'orderby' => 'ID',
+                'order' => 'DESC',
+                'posts_per_page' => -1,
+                'cache_results' => false,
+            ));
+            foreach ($tables as $table) {
+                if ($ids[$table->post_status]) {
+                    continue;
+                }
+                foreach ((array) get_tablesome_table_triggers($table->ID) as $trigger) {
+                    if (self::is_email_logs_trigger($trigger)) {
+                        $ids[$table->post_status] = (int) $table->ID;
+                        break;
+                    }
+                }
+                if ($ids['publish'] && $ids['draft']) {
+                    break;
+                }
+            }
+            return $ids;
+        }
+
+        private static function is_email_logs_trigger($trigger)
+        {
+            if (($trigger['integration'] ?? '') !== 'email' || (int) ($trigger['trigger_id'] ?? 0) !== 8
+                || (int) ($trigger['status'] ?? 0) !== 1) {
+                return false;
+            }
+            foreach ((array) ($trigger['actions'] ?? array()) as $action) {
+                if (($action['integration'] ?? '') === 'tablesome' && (int) ($action['action_id'] ?? 0) === 1
+                    && (int) ($action['status'] ?? 0) === 1) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public function enable_email_logs()
+        {
+            global $wpdb;
+            $name = 'tablesome_email_logs_' . md5(DB_NAME . '|' . $wpdb->prefix);
+            if ((string) $wpdb->get_var($wpdb->prepare('SELECT GET_LOCK(%s, %d)', $name, 5)) !== '1') {
+                return new \WP_Error('email_logs_busy', __('Email Logs setup is in progress.', 'tablesome'), array('status' => 409));
+            }
+
+            try {
+                $ids = self::email_logs_table_ids();
+                if ($ids['publish']) {
+                    return $ids['publish'];
+                }
+                if ($ids['draft']) {
+                    $instance = $this->tablesome_db->create_table_instance($ids['draft']);
+                    if ($instance->ok) {
+                        $published = wp_update_post(array('ID' => $ids['draft'], 'post_status' => 'publish'), true);
+                        if (!is_wp_error($published) && $published) {
+                            return (int) $published;
+                        }
+                    }
+                } else {
+                    $created = $this->create_email_logs_table('publish');
+                    if ($created) {
+                        return (int) $created;
+                    }
+                }
+                return new \WP_Error('email_logs_failed', __('Could not enable Email Logs.', 'tablesome'), array('status' => 500));
+            } finally {
+                $wpdb->get_var($wpdb->prepare('SELECT RELEASE_LOCK(%s)', $name));
+            }
         }
 
         public function create_email_logs_table($status = 'draft')
         {
-            $post_id = $this->datatable->post->save(0, $this->get_post_data('Email Logs', 'email-logs-draft-table', $status));
-            if (empty($post_id)) {return 0;}
+            $post_id = $this->datatable->post->save(0, $this->get_post_data('Email Logs', 'email-logs-draft-table', 'draft'));
+            if (is_wp_error($post_id) || !$post_id) {return 0;}
             $tablesome_data = [
                 'columns' => [
                     [
@@ -133,7 +208,19 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
             ];
             set_tablesome_table_triggers($post_id, $triggersmeta);
 
-            $this->tablesome_db->create_table_instance($post_id, $table_meta);
+            $instance = $this->tablesome_db->create_table_instance($post_id, $table_meta);
+            $saved_triggers = (array) get_tablesome_table_triggers($post_id);
+            if (!$instance->ok || !self::is_email_logs_trigger($saved_triggers[0] ?? array())) {
+                wp_delete_post($post_id, true);
+                return 0;
+            }
+            if ($status !== 'draft') {
+                $updated = wp_update_post(array('ID' => $post_id, 'post_status' => $status), true);
+                if (is_wp_error($updated) || !$updated) {
+                    wp_delete_post($post_id, true);
+                    return 0;
+                }
+            }
 
             return $post_id;
         }
@@ -142,16 +229,22 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
         {
             $option_name = TABLESOME_SAMPLE_TABLE_OPTION;
 
-            $sample_table_exists = \get_option($option_name);
+            $existing_sample_id = (int) \get_option($option_name, 0);
 
-            /** Don't create sample table if the sample-table id is exists in db */
-            if (!empty($sample_table_exists)) {
-                return;
+            /** Reuse existing non-trashed sample table id cleanly */
+            if ($existing_sample_id > 0) {
+                $existing_post = get_post($existing_sample_id);
+                if ($existing_post && $existing_post->post_type === TABLESOME_CPT && $existing_post->post_status !== 'trash') {
+                    $this->tablesome_db->create_table_instance($existing_sample_id);
+                    return $existing_sample_id;
+                }
             }
 
-            $post_id = $this->datatable->post->save(0, $this->get_post_data());
+            $post_id = (int) $this->datatable->post->save(0, $this->get_post_data());
 
-            if (empty($post_id)) {return;}
+            if (empty($post_id)) {
+                return 0;
+            }
 
             /** Store sample table id in db */
             update_option($option_name, $post_id);
@@ -165,8 +258,10 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
             set_tablesome_data($post_id, $tablesome_data);
             $table_meta = get_tablesome_data($post_id);
 
-            $this->tablesome_db->create_table_instance($post_id);
+            $this->tablesome_db->create_table_instance($post_id, $table_meta);
             $this->datatable->records->insert_many($post_id, $table_meta, $table_data['records_inserted']);
+
+            return $post_id;
         }
 
         public function get_post_data($post_title = 'Sample Table', $post_name = '', $status = 'publish')
@@ -274,18 +369,32 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
             );
         }
 
+        /**
+         * Build a static-asset file cell descriptor without creating WP media attachments.
+         *
+         * @param int $index
+         * @return array<string, string>
+         */
+        private function make_static_avatar_cell($index)
+        {
+            $url = TABLESOME_URL . 'assets/images/ava' . absint($index) . '.jpg';
+            return array(
+                'value' => '',
+                'file_url' => $url,
+                'file_type' => 'image/jpeg',
+                'type' => 'file',
+                'link' => $url,
+                'html' => '',
+            );
+        }
+
         public function get_default_records($post_id)
         {
-            $attachments = $this->store_default_attachments($post_id, 11);
-
             return array(
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[1]['id']) && !empty($attachments[1]['id']) ? $attachments[1]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(1),
                         array(
                             'value' => 'Vivian Harrell',
                             'html' => 'Vivian Harrell',
@@ -316,10 +425,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[2]['id']) && !empty($attachments[2]['id']) ? $attachments[2]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(2),
                         array(
                             'value' => 'Ashton Cox',
                             'html' => 'Ashton Cox',
@@ -350,10 +456,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[3]['id']) && !empty($attachments[3]['id']) ? $attachments[3]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(3),
                         array(
                             'value' => 'Bruno Nash',
                             'html' => 'Bruno Nash',
@@ -384,10 +487,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[4]['id']) && !empty($attachments[4]['id']) ? $attachments[4]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(4),
                         array(
                             'value' => 'Brenden Brenden',
                             'html' => 'Brenden Brenden',
@@ -418,10 +518,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[5]['id']) && !empty($attachments[5]['id']) ? $attachments[5]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(5),
                         array(
                             'value' => 'Cara Stevens',
                             'html' => 'Cara Stevens',
@@ -452,10 +549,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[6]['id']) && !empty($attachments[6]['id']) ? $attachments[6]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(6),
                         array(
                             'value' => 'Sakura Yamamoto',
                             'html' => 'Sakura Yamamoto',
@@ -486,10 +580,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[7]['id']) && !empty($attachments[7]['id']) ? $attachments[7]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(7),
                         array(
                             'value' => 'Rhona Davidson',
                             'html' => 'Rhona Davidson',
@@ -520,10 +611,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[8]['id']) && !empty($attachments[8]['id']) ? $attachments[8]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(8),
                         array(
                             'value' => 'Bradley Greer',
                             'html' => 'Bradley Greer',
@@ -555,10 +643,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[9]['id']) && !empty($attachments[9]['id']) ? $attachments[9]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(9),
                         array(
                             'value' => 'Fiona Green',
                             'html' => 'Fiona Green',
@@ -589,10 +674,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Onboarding')) {
                 array(
                     'record_id' => 0,
                     'content' => array(
-                        array(
-                            'value' => isset($attachments[10]['id']) && !empty($attachments[10]['id']) ? $attachments[10]['id'] : '',
-                            'html' => '',
-                        ),
+                        $this->make_static_avatar_cell(10),
                         array(
                             'value' => 'Tatyana Fitzpatrick',
                             'html' => 'Tatyana Fitzpatrick',

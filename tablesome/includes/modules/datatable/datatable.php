@@ -69,7 +69,12 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Datatable')) {
             // One refresh owns the fixed staging names. Another request, including one on this
             // connection, leaves the last published rows and column meta untouched.
             $result = $this->with_sheet_lock($this->sheet_lock_name('tablesome_gsheet_', $table_id), function () use ($table_id, $live, $incoming, $previous, $publication, $params) {
-                return $this->replace_locked_table($table_id, $live, $incoming, $previous, $publication, $params);
+                $test_record_id = (int) get_post_meta($table_id, \Tablesome\Includes\Modules\Onboarding_Forms_Service::TEST_RECORD_META_KEY, true);
+                $replaced = $this->replace_locked_table($table_id, $live, $incoming, $previous, $publication, $params);
+                if ($replaced === true) {
+                    \Tablesome\Includes\Modules\Onboarding_Forms_Service::clear_test_entry_metadata($table_id, $test_record_id);
+                }
+                return $replaced;
             });
             return $result === true;
         }

@@ -91,8 +91,8 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Forminator')) {
                 return false;
             }
 
-            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : 0;
-            if (isset($trigger_data['form_id']) && $trigger_data['form_id'] == $trigger_source_id) {
+            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : '';
+            if (isset($trigger_data['form_id']) && $trigger_source_id !== '' && trim((string) $trigger_data['form_id']) === trim((string) $trigger_source_id)) {
                 return true;
             }
             return false;

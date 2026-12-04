@@ -2,6 +2,8 @@
 
 namespace Tablesome\Includes;
 
+use Tablesome\Includes\Domain\Telemetry_Envelope;
+
 if (!defined('ABSPATH')) {
     exit;
 } // Exit if accessed directly
@@ -9,41 +11,66 @@ if (!defined('ABSPATH')) {
 if (!class_exists('\Tablesome\Includes\Freemius_Utils')) {
     class Freemius_Utils
     {
-        public function get_collection_props()
+        /**
+         * Return null-safe, zero-PII Freemius collection properties.
+         *
+         * @param mixed $fs
+         * @param bool  $use_global_when_null
+         * @return array<string, mixed>
+         */
+        public function get_collection_props($fs = null, $use_global_when_null = true)
         {
-            global $tablesome_fs;
+            $resolved_fs = $this->resolve_fs($fs, $use_global_when_null);
 
-            $user_id = isset($tablesome_fs->get_user()->id) ? $tablesome_fs->get_user()->id : '';
-            // TODO: Use the incorrect site id for now because that id was helped to map the sites in Amplitude.
-            // Use the correct site id when we using the Mixpanel instead Amplitude..
-            $site_id = isset($tablesome_fs->get_site()->site_id) ? $tablesome_fs->get_site()->site_id : '';
-            $actual_site_id = isset($tablesome_fs->get_site()->id) ? $tablesome_fs->get_site()->id : '';
+            $envelope = Telemetry_Envelope::from_freemius(
+                $resolved_fs,
+                array(
+                    'plugin_version' => defined('TABLESOME_VERSION') ? TABLESOME_VERSION : '',
+                    'wp_version' => function_exists('get_bloginfo') ? get_bloginfo('version') : '',
+                    'php_version' => phpversion(),
+                    'language' => function_exists('get_locale') ? get_locale() : '',
+                    'is_multisite' => function_exists('is_multisite') ? is_multisite() : false,
+                )
+            );
 
-            $props = array();
-            $props['plan'] = $tablesome_fs->get_plan_name();
-            $props['wp_version'] = $tablesome_fs->get_site()->platform_version;
-            $props['php_version'] = $tablesome_fs->get_site()->programming_language_version;
-            $props['site_url'] = $tablesome_fs->get_site()->url;
-            $props['email'] = $tablesome_fs->get_user()->email;
-            $props['user_id'] = $user_id;
-            $props['site_id'] = $site_id;
-            $props['language'] = $tablesome_fs->get_site()->language;
-
-            return $props;
+            return array(
+                'plan' => $envelope->plan,
+                'wp_version' => $envelope->wp_version,
+                'php_version' => $envelope->php_version,
+                'user_id' => $envelope->user_id,
+                'site_id' => $envelope->site_id,
+                'language' => $envelope->language,
+                'is_trial' => $envelope->is_trial,
+                'is_free_plan' => $envelope->is_free_plan,
+            );
         }
 
-        public function is_registered_and_allowed_tracking()
+        /**
+         * @param mixed $fs
+         * @param bool  $use_global_when_null
+         * @return bool
+         */
+        public function is_registered_and_allowed_tracking($fs = null, $use_global_when_null = true)
         {
-            global $tablesome_fs;
-            if (empty($tablesome_fs)) {
+            $resolved_fs = $this->resolve_fs($fs, $use_global_when_null);
+            if (!is_object($resolved_fs)) {
                 return false;
             }
-            return ($tablesome_fs->is_registered() && $tablesome_fs->is_tracking_allowed());
+            if (!method_exists($resolved_fs, 'is_registered') || !method_exists($resolved_fs, 'is_tracking_allowed')) {
+                return false;
+            }
+
+            return (bool) ($resolved_fs->is_registered() && $resolved_fs->is_tracking_allowed());
         }
 
-        public function can_track()
+        /**
+         * @param mixed $fs
+         * @param bool  $use_global_when_null
+         * @return bool
+         */
+        public function can_track($fs = null, $use_global_when_null = true)
         {
-            $allowed_tracking = $this->is_registered_and_allowed_tracking();
+            $allowed_tracking = $this->is_registered_and_allowed_tracking($fs, $use_global_when_null);
 
             /** Compatible with the tablesome below version 0.4.1 */
             $can_track_below_v041 = $this->can_track_below_v041();
@@ -54,10 +81,26 @@ if (!class_exists('\Tablesome\Includes\Freemius_Utils')) {
         {
             $can_track_events = get_option('tablesome_can_track_events');
 
-            if ($can_track_events == 'disabled') {return false;}
+            if ($can_track_events == 'disabled') {
+                return false;
+            }
 
-            // if ($can_track_events == 'enabled' || empty($can_track_events)) {return true;}
             return true;
+        }
+
+        /**
+         * @param mixed $fs
+         * @param bool  $use_global_when_null
+         * @return mixed
+         */
+        private function resolve_fs($fs = null, $use_global_when_null = true)
+        {
+            if ($fs !== null || !$use_global_when_null) {
+                return $fs;
+            }
+
+            global $tablesome_fs;
+            return isset($tablesome_fs) ? $tablesome_fs : null;
         }
     }
 }

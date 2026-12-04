@@ -9,28 +9,20 @@ if (!defined('ABSPATH')) {
 if (!class_exists('\Tablesome\Includes\Cron')) {
     class Cron
     {
-
         public $fs_utils;
 
-        /** Tablesome cron schedular hook name */
+        /** Legacy Tablesome Amplitude cron hook name (sunset; cleared only, never scheduled). */
         public $cron_action_hook = 'tablesome/send_data_to_amplitude';
-        public $cron_processed_option_name = "tablesome_cron_processed";
-
-        // public $cron_processed_option_name = "tablesome_cron_processed";
+        public $cron_processed_option_name = 'tablesome_cron_processed';
 
         public function __construct()
         {
-            // $this->did_cron_processed = get_option($this->cron_processed_option_name);
             $this->fs_utils = new \Tablesome\Includes\Freemius_Utils();
-
         }
 
         public function event_setup()
         {
-            if (!$this->fs_utils->can_track()) {
-                return;
-            }
-            $this->start();
+            $this->clear();
         }
 
         public function set_intervals($schedules)
@@ -54,18 +46,15 @@ if (!class_exists('\Tablesome\Includes\Cron')) {
             return $schedules;
         }
 
+        /**
+         * Amplitude cron is sunset; keep method as safe no-op.
+         *
+         * @param array<string, mixed> $args
+         * @return false
+         */
         public function run(array $args = array())
         {
-            error_log('$this->fs_utils->can_track() : ' . $this->fs_utils->can_track());
-            if (!$this->fs_utils->can_track()) {
-                return;
-            }
-            error_log(' READY TO SEND DATA TO AMPLITUDE ');
-            $controller = new \Tablesome\Includes\Tracking\Controller();
-            $controller->send_data();
-
-            // $this->action('clear');
-            // $this->cron_processed();
+            return false;
         }
 
         public function cron_processed()
@@ -80,35 +69,13 @@ if (!class_exists('\Tablesome\Includes\Cron')) {
 
         public function start(array $args = array())
         {
-            // Ref: https://www.smashingmagazine.com/2013/10/schedule-events-using-wordpress-cron/
-            $timestamp = wp_next_scheduled($this->cron_action_hook);
-            if ($timestamp == false) {
-                /** Single Event Schedule */
-
-                // if (TABLESOME_ENV_MODE == 'production') {
-                //     $interval = time() + (7 * 24 * 60 * 60);
-                // } else {
-                //     $interval = time() + 300;
-                // }
-
-                // wp_schedule_single_event($interval, $this->cron_action_hook, []);
-
-                /*** Recurrence Scheduling  */
-                wp_schedule_event(time(), 'tablesome_data_interval', $this->cron_action_hook);
-            }
+            $this->clear();
         }
 
         public function action($type, array $args = array())
         {
-            if ($type == 'clear') {
+            if ($type == 'clear' || $type == 'start') {
                 $this->clear();
-            } else if ($type == 'start') {
-                if (!$this->fs_utils->can_track()) {
-                    $this->action('clear');
-                    return;
-                }
-                // error_log(' STARTING CRON ');
-                $this->event_setup();
             }
         }
     }

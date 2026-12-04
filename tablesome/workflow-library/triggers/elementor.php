@@ -139,8 +139,8 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Elementor')) {
                 return false;
             }
 
-            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : 0;
-            if (isset($trigger_data['form_id']) && $trigger_data['form_id'] == $trigger_source_id) {
+            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : '';
+            if (isset($trigger_data['form_id']) && $trigger_source_id !== '' && trim((string) $trigger_data['form_id']) === trim((string) $trigger_source_id)) {
                 return true;
             }
             return false;
@@ -159,34 +159,64 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Elementor')) {
             return $forms;
         }
 
-        public function get_posts()
+        public function get_posts($limit = 0)
         {
             $posts = [];
             global $wpdb;
-            $post_metas = $wpdb->get_results(
-                $wpdb->prepare(
-                    "SELECT pm.meta_value
-                        FROM $wpdb->postmeta pm
-                            LEFT JOIN $wpdb->posts p
-                                ON p.ID = pm.post_id
-                        WHERE p.post_type IS NOT NULL
-                        AND p.post_status = %s
-                        AND pm.meta_key = %s
-                        AND pm.`meta_value` LIKE %s",
-                    'publish',
-                    '_elementor_data',
-                    '%%form_fields%%'
-                )
-            );
+            $limit = is_numeric($limit) ? max(0, (int) $limit) : 0;
+            if ($limit > 0) {
+                $post_metas = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT pm.meta_value
+                            FROM $wpdb->postmeta pm
+                                LEFT JOIN $wpdb->posts p
+                                    ON p.ID = pm.post_id
+                            WHERE p.post_type IS NOT NULL
+                            AND p.post_status = %s
+                            AND pm.meta_key = %s
+                            AND pm.`meta_value` LIKE %s
+                            ORDER BY p.ID DESC
+                            LIMIT %d",
+                        'publish',
+                        '_elementor_data',
+                        '%' . $wpdb->esc_like('form_fields') . '%',
+                        $limit
+                    )
+                );
+            } else {
+                $post_metas = $wpdb->get_results(
+                    $wpdb->prepare(
+                        "SELECT pm.meta_value
+                            FROM $wpdb->postmeta pm
+                                LEFT JOIN $wpdb->posts p
+                                    ON p.ID = pm.post_id
+                            WHERE p.post_type IS NOT NULL
+                            AND p.post_status = %s
+                            AND pm.meta_key = %s
+                            AND pm.`meta_value` LIKE %s
+                            ORDER BY p.ID DESC",
+                        'publish',
+                        '_elementor_data',
+                        '%' . $wpdb->esc_like('form_fields') . '%'
+                    )
+                );
+            }
 
             if (!empty($post_metas)) {
                 foreach ($post_metas as $post_meta) {
                     $inner_forms = self::get_all_inner_forms(json_decode($post_meta->meta_value));
                     if (!empty($inner_forms)) {
                         foreach ($inner_forms as $form) {
+                            $form_id = isset($form->id) && is_scalar($form->id) ? (string) $form->id : '';
+                            if ($form_id === '') {
+                                continue;
+                            }
+                            $form_name = (isset($form->settings) && is_object($form->settings) && isset($form->settings->form_name) && is_scalar($form->settings->form_name))
+                                ? (string) $form->settings->form_name
+                                : '';
                             $posts[] = array(
                                 'id' => $form->id,
-                                'label' => $form->settings->form_name . " (ID: " . $form->id . ")",
+                                'label' => $form_name . " (ID: " . $form_id . ")",
                                 'integration_type' => 'elementor',
                             );
                         }
@@ -197,45 +227,57 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Elementor')) {
             return $posts;
         }
 
-        /**
-         * Return all the specific fields of a form ID
-         */
         public function get_post_fields($form_id)
         {
-            $fields = [];
+            return $this->get_form_fields($form_id, true) ?? array();
+        }
 
+        /**
+         * Return the configured field schema, or null when the form cannot be resolved.
+         */
+        public function get_capture_fields($form_id): ?array
+        {
+            return $this->get_form_fields($form_id, false);
+        }
+
+        private function get_form_fields($form_id, bool $for_picker): ?array
+        {
             global $wpdb;
-            $query = "SELECT ms.meta_value  FROM {$wpdb->postmeta} ms JOIN {$wpdb->posts} p on p.ID = ms.post_id WHERE ms.meta_key LIKE '_elementor_data' AND ms.meta_value LIKE '%form_fields%' AND p.post_status = 'publish' ";
-            $post_metas = $wpdb->get_results($query);
+            $target_id = trim((string) $form_id);
+            if ($target_id === '') {
+                return null;
+            }
 
-            if (!empty($post_metas)) {
-                foreach ($post_metas as $post_meta) {
-                    $inner_forms = self::get_all_inner_forms(json_decode($post_meta->meta_value));
-                    if (!empty($inner_forms)) {
-                        foreach ($inner_forms as $form) {
-                            if ($form->id == $form_id) {
-                                if (!empty($form->settings->form_fields)) {
-                                    foreach ($form->settings->form_fields as $field) {
-                                        $type = isset($field->field_type) && !empty($field->field_type) ? $field->field_type : 'text';
-
-                                        if (!in_array($type, $this->unsupported_formats)) {
-                                            $options = self::get_options($field);
-                                            $single_field = [
-                                                'id' => $field->custom_id,
-                                                'label' => !empty($field->field_label) ? $field->field_label : 'unknown',
-                                                'field_type' => $type,
-                                            ];
-                                            if (!empty($options)) {
-                                                $single_field['options'] = $options;
-                                            }
-
-                                            $fields[] = $single_field;
-                                        }
-
-                                    }
-                                }
-                            }
+            $post_metas = $wpdb->get_results(
+                $wpdb->prepare(
+                    "SELECT ms.meta_value FROM {$wpdb->postmeta} ms JOIN {$wpdb->posts} p ON p.ID = ms.post_id WHERE ms.meta_key = %s AND ms.meta_value LIKE %s AND p.post_status = %s",
+                    '_elementor_data',
+                    '%' . $wpdb->esc_like('form_fields') . '%',
+                    'publish'
+                )
+            );
+            $fields = null;
+            foreach ((array) $post_metas as $post_meta) {
+                foreach (self::get_all_inner_forms(json_decode($post_meta->meta_value)) as $form) {
+                    if (!isset($form->id) || trim((string) $form->id) !== $target_id) {
+                        continue;
+                    }
+                    $fields = $fields ?? array();
+                    foreach ((array) ($form->settings->form_fields ?? array()) as $field) {
+                        $type = !empty($field->field_type) ? $field->field_type : 'text';
+                        if (!isset($field->custom_id) || ($for_picker && in_array($type, $this->unsupported_formats, true))) {
+                            continue;
                         }
+                        $single_field = array(
+                            'id' => $field->custom_id,
+                            'label' => !empty($field->field_label) ? $field->field_label : 'unknown',
+                            'field_type' => $type,
+                        );
+                        $options = self::get_options($field);
+                        if (!empty($options)) {
+                            $single_field['options'] = $options;
+                        }
+                        $fields[] = $single_field;
                     }
                 }
             }
@@ -246,9 +288,12 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Elementor')) {
         public static function get_all_inner_forms($elements)
         {
             $block_is_on_page = array();
-            if (!empty($elements)) {
+            if (!empty($elements) && is_array($elements)) {
                 foreach ($elements as $element) {
-                    if ('widget' === $element->elType && 'form' === $element->widgetType) {
+                    if (!is_object($element)) {
+                        continue;
+                    }
+                    if (isset($element->elType, $element->widgetType) && 'widget' === $element->elType && 'form' === $element->widgetType) {
                         $block_is_on_page[] = $element;
                     }
                     if (!empty($element->elements)) {

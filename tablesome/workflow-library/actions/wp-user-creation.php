@@ -2,6 +2,7 @@
 
 namespace Tablesome\Workflow_Library\Actions;
 
+use Tablesome\Includes\Domain\User_Role_Safety;
 use Tablesome\Includes\Modules\Workflow\Action;
 
 if (!defined('ABSPATH')) {
@@ -12,7 +13,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\WP_User_Creation')) {
     class WP_User_Creation extends Action
     {
 
-        private static $USER_DEFAULT_ROLE = 'subscriber';
         public $user_id;
         public $trigger_class;
         public $trigger_instance;
@@ -132,7 +132,15 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\WP_User_Creation')) {
             }
 
             if ('role' === $name) {
-                return !empty($value) && get_role($value) ? $value : self::$USER_DEFAULT_ROLE;
+                $role = is_string($value) && $value !== '' ? get_role($value) : null;
+                if ($role !== null && ($source_type === 'custom' || User_Role_Safety::allows_mapped_role($value, $role->capabilities))) {
+                    return $value;
+                }
+
+                $fallback = get_role(User_Role_Safety::DEFAULT_ROLE);
+                return $fallback !== null && User_Role_Safety::allows_mapped_role(User_Role_Safety::DEFAULT_ROLE, $fallback->capabilities)
+                    ? User_Role_Safety::DEFAULT_ROLE
+                    : '';
             }
 
             return $value;

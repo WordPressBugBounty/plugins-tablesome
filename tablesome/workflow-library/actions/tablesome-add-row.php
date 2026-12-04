@@ -2,10 +2,13 @@
 
 namespace Tablesome\Workflow_Library\Actions;
 
+use Tablesome\Includes\Domain\Schema_Plan_Builder;
+use Tablesome\Includes\Domain\Write_Outcome;
 use Tablesome\Includes\Modules\Myque\Helper;
 use Tablesome\Includes\Modules\Workflow\Action;
 use Tablesome\Includes\Modules\Workflow\Traits\Cell_Format;
 use Tablesome\Includes\Modules\Workflow\Traits\Tablesome_Add_Row_Preprocessor;
+use Tablesome\Workflow_Library\Triggers\Elementor;
 
 if (!defined('ABSPATH')) {
     exit;
@@ -23,11 +26,25 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
         public $exception_table_id = 254;
         public $datatable;
         public $myque;
+        /** @var Write_Outcome|null */
+        private $last_write_outcome = null;
 
         public function __construct()
         {
             $this->myque = new \Tablesome\Includes\Modules\Myque\Myque();
             $this->datatable = new \Tablesome\Includes\Modules\Datatable\Datatable();
+        }
+
+        /**
+         * @return Write_Outcome
+         */
+        public function get_last_write_outcome()
+        {
+            if ($this->last_write_outcome instanceof Write_Outcome) {
+                return $this->last_write_outcome;
+            }
+
+            return Write_Outcome::unknown('no_write_recorded');
         }
         public function get_config()
         {
@@ -42,33 +59,24 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
 
         public function do_action($trigger_event, $trigger_config)
         {
+            $this->last_write_outcome = Write_Outcome::unknown('action_pending');
             $event_params = $this->get_params_for_action($trigger_event, $trigger_config);
 
-            // error_log('tablesome-add-row->do_action() $event_params:' . print_r($event_params, true));
-
-            // if ($event_params['integration'] != 'wpforms') {
-            //     return $event_params;
-            // }
-
-            // error_log('after get_params_for_action event_params[fields_map]:' . print_r($event_params['fields_map'], true));
-            // error_log('after get_params_for_action event_params[source_data]:' . print_r($event_params['source_data'], true));
-
             if ($this->is_valid_event($event_params) === false) {
-                return;
+                $this->last_write_outcome = Write_Outcome::skipped_policy('invalid_event');
+                return false;
             }
 
             $event_params = $this->update_source_data($event_params);
             // Should come after update_source_data()
             $event_params = $this->update_fields_map($event_params);
 
-            // error_log('after update_source_data event_params[fields_map]:' . print_r($event_params['fields_map'], true));
-            // error_log('after update_source_data event_params[source_data]:' . print_r($event_params['source_data'], true));
-
             // 1. Add Table Columns (if needed)
             $event_params = $this->update_table_columns($event_params);
 
             $row_values = $this->get_row_values($event_params);
             if ($row_values === false) {
+                $this->last_write_outcome = Write_Outcome::failed('Invalid link cell value.', 'invalid_link_cell');
                 do_action('tablesome_after_action', false, 'tablesome_add_row');
                 return false;
             }
@@ -76,23 +84,12 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
             // 3. Update Table Meta
             $event_params = $this->update_postmeta($event_params);
 
-            // error_log('after update_postmeta event_params[fields_map]:' . print_r($event_params['fields_map'], true));
-            // error_log('after update_postmeta event_params[source_data]:' . print_r($event_params['source_data'], true));
-            // error_log('after update_postmeta event_params[table_meta][columns]:' . print_r($event_params['table_meta']['columns'], true));
-
             // 2. Add Table Rows
-            // error_log('row_values: ' . print_r($row_values, true));
             $result = $this->check_and_insert_table_row($row_values, $event_params);
-
-            // error_log('result: ' . print_r($result, true));
-
-            // 3. Update Table Meta
-            // $this->update_table_meta();
 
             // 4. Update Triggers Meta
             $this->update_triggers_meta($event_params);
 
-            // add_action('tablesome_after_action', array($this, 'after_add_row_example'), 10, 2);
             do_action('tablesome_after_action', $result, 'tablesome_add_row');
 
             return $result;
@@ -208,10 +205,10 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
         private function check_and_insert_table_row($row_values, $event_params)
         {
             if (empty($row_values)) {
+                $this->last_write_outcome = Write_Outcome::skipped_policy('empty_row_values');
                 return false;
             }
 
-            // error_log('check_and_insert_table_row');
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB\TablesomeDB();
             $db_table = $tablesome_db->create_table_instance($event_params['table_id'], $event_params['table_meta']);
 
@@ -224,29 +221,22 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
 
             $conditional_args = $this->get_conditional_args($event_params['action_meta']);
 
-            // Check if we need to update on duplicate
-            $on_duplicate = isset($event_params['action_meta']['on_duplicate']) ? $event_params['action_meta']['on_duplicate'] : 'skip';
-            
-            // error_log('event_params: ' . print_r($event_params, true));
-            // error_log('enable_duplication_prevention: ' . $conditional_args['enable_duplication_prevention']);
-            // error_log('on_duplicate: ' . $on_duplicate);
-            // If duplication prevention is enabled and on_duplicate is set to "update"
-            // if ($conditional_args['enable_duplication_prevention'] && $on_duplicate === 'update') {
-            //     // Get the existing record ID based on the duplicate criteria field
-            //     $record_id = $this->get_existing_record_id($event_params, $row_values);
-                
-            //     // error_log('get_existing_record_id() record_id: ' . $record_id);
-            //     // If a duplicate record is found, update it instead of inserting
-            //     if (!empty($record_id)) {
-            //         return $this->update_existing_record($record_id, $row_values, $event_params, $db_table);
-            //     }
-            // }
-
-            // error_log('insert_record_data: ' . print_r($insert_record_data, true));
-
             $this->insert_missing_columns($insert_record_data, $db_table->name);
-            // error_log('query: ' . print_r($insert_record_data, true));
             $result = $this->datatable->record->insert($insert_record_data, $conditional_args);
+            $this->last_write_outcome = $this->datatable->record->get_last_write_outcome();
+
+            if ($result === false || !is_array($result)) {
+                return false;
+            }
+
+            $status = $this->last_write_outcome->get_status();
+            if ($status !== Write_Outcome::STATUS_UNCHANGED && $status !== Write_Outcome::STATUS_UPDATED) {
+                $record_id = isset($result['record_id']) && is_numeric($result['record_id']) ? (int) $result['record_id'] : 0;
+                if ($record_id <= 0 || !$this->last_write_outcome->is_persisted()) {
+                    return false;
+                }
+            }
+
             return $result;
         }
 
@@ -409,94 +399,292 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
         {
             $table_id = isset($trigger_config['table_id']) ? $trigger_config['table_id'] : 0;
             $table_meta = get_tablesome_data($table_id) ?? [];
-            $table_columns = isset($table_meta['columns']) ? $table_meta['columns'] : [];
+            $table_columns = isset($table_meta['columns']) && is_array($table_meta['columns']) ? $table_meta['columns'] : [];
 
             $action_meta = isset($trigger_config['action_meta']) ? $trigger_config['action_meta'] : [];
-            $fields_map = isset($action_meta['match_columns']) ? $action_meta['match_columns'] : [];
+            $fields_map = isset($action_meta['match_columns']) && is_array($action_meta['match_columns']) ? $action_meta['match_columns'] : [];
 
             $trigger_source_data = isset($trigger_event->trigger_source_data['data']) ? $trigger_event->trigger_source_data['data'] : [];
             $autodetect_enabled = isset($action_meta['autodetect_enabled']) ? $action_meta['autodetect_enabled'] : false;
 
             $integration = isset($trigger_event->trigger_source_data['integration']) ? $trigger_event->trigger_source_data['integration'] : '';
 
-            $this->last_column_id = isset($table_meta['meta']['last_column_id']) ? $table_meta['meta']['last_column_id'] : 1;
-            $this->new_last_column_id = $this->last_column_id;
+            $last_column_id = isset($table_meta['meta']['last_column_id']) ? (int) $table_meta['meta']['last_column_id'] : 1;
+            foreach ($table_columns as $col) {
+                if (is_array($col) && isset($col['id']) && is_numeric($col['id']) && (int) $col['id'] > $last_column_id) {
+                    $last_column_id = (int) $col['id'];
+                }
+            }
+
+            // Reset legacy instance properties per call so zero state bleeds across multiple tables.
+            $this->last_column_id = $last_column_id;
+            $this->new_last_column_id = $last_column_id;
+            $this->table_meta_needs_update = false;
+
+            $declared_fields = $this->resolve_declared_fields($trigger_event, $integration);
+
             $event_params = [
                 'table_id' => $table_id,
                 'table_meta' => $table_meta,
                 'action_meta' => $action_meta,
                 'fields_map' => $fields_map,
+                'original_fields_map' => $fields_map,
                 'source_data' => $trigger_source_data,
                 'auto_detect' => $autodetect_enabled,
                 'table_columns' => $table_columns,
                 'integration' => $integration,
+                'declared_fields' => $declared_fields,
+                'last_column_id' => $last_column_id,
+                'new_last_column_id' => $last_column_id,
+                'table_meta_needs_update' => false,
                 'action_position' => $trigger_config['action_position'],
                 'trigger_position' => $trigger_config['trigger_position'],
             ];
 
-            // error_log('get_params_for_action() $trigger_source_data ' . print_r($trigger_source_data, true));
-
-            // $event_params = $this->preprocessing_event_params($event_params);
             $event_params = $this->preprocessing_event_params($event_params); // Uses Trait preprocessing
-
-            // error_log("event_params: " . print_r($event_params, true));
-
-            // if ($table_id != $this->exception_table_id) {
-            //     return;
-            // }
 
             return $event_params;
         }
 
+        /**
+         * Resolve the declared field schema from a supported form trigger when available.
+         * Returns null only when no builder schema can be resolved (non-form triggers or synthetic tests without a form post).
+         *
+         * @param object|mixed $trigger_event
+         * @param string       $integration
+         * @return array<int|string, mixed>|null
+         */
+        private function resolve_declared_fields($trigger_event, $integration)
+        {
+            if (is_object($trigger_event) && isset($trigger_event->trigger_source_data['declared_fields']) && is_array($trigger_event->trigger_source_data['declared_fields'])) {
+                return $trigger_event->trigger_source_data['declared_fields'];
+            }
+
+            if (!is_object($trigger_event)) {
+                return null;
+            }
+
+            $trigger_cfg = method_exists($trigger_event, 'get_config') ? $trigger_event->get_config() : array();
+            $trigger_type = isset($trigger_cfg['trigger_type']) ? $trigger_cfg['trigger_type'] : '';
+            if ($trigger_type !== 'forms' || !method_exists($trigger_event, 'get_post_fields')) {
+                return null;
+            }
+
+            $form_id = '';
+            if (isset($trigger_event->trigger_source_data['form_id']) && is_scalar($trigger_event->trigger_source_data['form_id'])) {
+                $form_id = $trigger_event->trigger_source_data['form_id'];
+            } elseif (isset($trigger_event->trigger_source_id) && is_scalar($trigger_event->trigger_source_id)) {
+                $form_id = $trigger_event->trigger_source_id;
+            }
+
+            if ($trigger_event instanceof Elementor) {
+                return $trigger_event->get_capture_fields($form_id);
+            }
+
+            $post_fields = $trigger_event->get_post_fields($form_id);
+            if (!is_array($post_fields)) {
+                return null;
+            }
+
+            if (!empty($post_fields)) {
+                return $post_fields;
+            }
+
+            if ($this->is_overridden_get_post_fields($trigger_event) || $this->has_resolvable_form_schema($integration, $form_id)) {
+                return array();
+            }
+
+            return null;
+        }
+
+        /**
+         * @param object $trigger_event
+         * @return bool
+         */
+        private function is_overridden_get_post_fields($trigger_event)
+        {
+            $builtin_triggers = array(
+                'Tablesome\Workflow_Library\Triggers\Cf7',
+                'Tablesome\Workflow_Library\Triggers\WP_Forms',
+                'Tablesome\Workflow_Library\Triggers\Fluent',
+                'Tablesome\Workflow_Library\Triggers\Forminator',
+                'Tablesome\Workflow_Library\Triggers\Gravity',
+            );
+
+            return !in_array(get_class($trigger_event), $builtin_triggers, true);
+        }
+
+        /**
+         * @param string     $integration
+         * @param int|string $form_id
+         * @return bool
+         */
+        private function has_resolvable_form_schema($integration, $form_id)
+        {
+            if (trim((string) $form_id) === '') {
+                return false;
+            }
+
+            switch ($integration) {
+                case 'cf7':
+                    return class_exists('\WPCF7_ContactForm') && !empty(\WPCF7_ContactForm::get_instance($form_id));
+                case 'wpforms':
+                    return function_exists('wpforms')
+                        && !empty(wpforms()->form)
+                        && method_exists(wpforms()->form, 'get')
+                        && !empty(wpforms()->form->get($form_id, array('content_only' => true)));
+                case 'fluent':
+                    if (!function_exists('wpFluent')) {
+                        return false;
+                    }
+                    $form = wpFluent()->table('fluentform_forms')->where('id', $form_id)->first();
+                    return !empty($form);
+                case 'forminator':
+                    if (!class_exists('Forminator') || !class_exists('\Forminator_API')) {
+                        return false;
+                    }
+                    $form = \Forminator_API::get_form($form_id);
+                    return !is_wp_error($form) && !empty($form);
+                case 'gravity':
+                    return class_exists('GFAPI') && !empty(\GFAPI::get_form($form_id));
+            }
+
+            return false;
+        }
+
         private function update_fields_map($event_params)
         {
-            // error_log('--update_fields_map()');
-            $fields_map = $event_params['fields_map'];
-            $source_data = $event_params['source_data'];
+            $fields_map = isset($event_params['fields_map']) && is_array($event_params['fields_map']) ? $event_params['fields_map'] : [];
+            $source_data = isset($event_params['source_data']) && is_array($event_params['source_data']) ? $event_params['source_data'] : [];
+            $original_fields_map = isset($event_params['original_fields_map']) ? $event_params['original_fields_map'] : $fields_map;
 
-            // error_log('--before_update_fields_map $fields_map' . print_r($fields_map, true));
-            // error_log('--before_update_fields_map $source_data' . print_r($source_data, true));
-
-            if ($event_params['auto_detect'] == true) {
+            if (!empty($event_params['auto_detect'])) {
                 $unmapped_fields = $this->get_unmapped_fields($fields_map, $source_data);
-                // error_log('$source_data' . print_r($fields_map, true));
-                // error_log('$fields_map' . print_r($fields_map, true));
-                // error_log('$unmapped_fields' . print_r($unmapped_fields, true));
-                // $fields_map = array_merge($fields_map, $unmapped_fields);
                 $fields_map = $this->add_fields_before_smart_fields($fields_map, $unmapped_fields);
             }
 
-            if (!empty($fields_map)) {
-                $this->table_meta_needs_update = true;
-            }
+            $submitted_fields = array();
+            $smart_fields = array();
 
-            foreach ($fields_map as $key => $field_set) {
-                $field_name = isset($field_set['field_name']) ? $field_set['field_name'] : '';
-
-                // error_log('$field_set' . print_r($field_set, true));
-                // error_log('source_data $field_name: ' . print_r($source_data[$field_name], true));
-                // error_log('field_name $isset: ' . isset($field_set['field_name']));
-                // error_log('$field_name' . print_r($field_name, true));
-
-                if (isset($source_data[$field_name])) {
-                    $fields_map[$key]['label'] = $source_data[$field_name]['label'];
+            foreach ($fields_map as $field_set) {
+                if (!is_array($field_set)) {
+                    continue;
                 }
-
-                if (isset($field_set['column_id']) && $field_set['column_id'] != 0) {
+                $field_name = isset($field_set['field_name']) ? strval($field_set['field_name']) : '';
+                if ($field_name === '') {
+                    continue;
+                }
+                $field_type = isset($field_set['field_type']) ? $field_set['field_type'] : 'trigger_source';
+                if ($field_type === 'tablesome_smart_fields') {
+                    $smart_fields[] = $field_set;
                     continue;
                 }
 
-                if (isset($field_set['detection_mode']) && $field_set['detection_mode'] != 'disabled') {
-                    // Set new column_id
-                    $this->new_last_column_id = $this->new_last_column_id + 1;
+                $descriptor = array(
+                    'id' => $field_name,
+                    'field_name' => $field_name,
+                    'column_id' => isset($field_set['column_id']) ? (int) $field_set['column_id'] : 0,
+                    'detection_mode' => isset($field_set['detection_mode']) ? $field_set['detection_mode'] : 'manual',
+                );
+
+                if (isset($source_data[$field_name]) && is_array($source_data[$field_name])) {
+                    if (isset($source_data[$field_name]['label']) && $source_data[$field_name]['label'] !== '') {
+                        $descriptor['label'] = $source_data[$field_name]['label'];
+                    }
+                    if (isset($source_data[$field_name]['type']) && $source_data[$field_name]['type'] !== '') {
+                        $descriptor['type'] = $source_data[$field_name]['type'];
+                    }
+                    if (isset($source_data[$field_name]['ts_data_type']) && $source_data[$field_name]['ts_data_type'] !== '') {
+                        $descriptor['ts_data_type'] = $source_data[$field_name]['ts_data_type'];
+                    }
+                } elseif (isset($field_set['label']) && $field_set['label'] !== '') {
+                    $descriptor['label'] = $field_set['label'];
                 }
 
-                $fields_map[$key]['column_id'] = $this->new_last_column_id;
-                $fields_map[$key]['column_status'] = 'published';
+                $submitted_fields[] = $descriptor;
             }
 
-            // Final assignment
-            $event_params['fields_map'] = $fields_map;
+            $declared_fields = !empty($event_params['auto_detect']) && isset($event_params['declared_fields'])
+                ? $event_params['declared_fields']
+                : null;
+            $max_columns = defined('TABLESOME_MAX_COLUMNS_TO_READ')
+                ? (int) TABLESOME_MAX_COLUMNS_TO_READ
+                : Schema_Plan_Builder::DEFAULT_MAX_COLUMNS;
+            $existing_columns = isset($event_params['table_columns']) && is_array($event_params['table_columns'])
+                ? $event_params['table_columns']
+                : array();
+            $last_column_id = isset($event_params['last_column_id']) ? (int) $event_params['last_column_id'] : 0;
+
+            $plan = Schema_Plan_Builder::plan(
+                $existing_columns,
+                $last_column_id,
+                $declared_fields,
+                $submitted_fields,
+                $smart_fields,
+                $max_columns
+            );
+
+            $existing_column_ids = array();
+            foreach ($existing_columns as $col) {
+                if (is_array($col) && isset($col['id']) && is_numeric($col['id']) && (int) $col['id'] > 0) {
+                    $existing_column_ids[(int) $col['id']] = true;
+                }
+            }
+
+            $skipped_undeclared = array_flip(array_map('strval', $plan['skipped_undeclared']));
+            $skipped_cap = array_flip(array_map('strval', $plan['skipped_cap']));
+            $field_column_map = $plan['field_column_map'];
+
+            $updated_fields_map = array();
+            foreach ($fields_map as $field_set) {
+                if (!is_array($field_set)) {
+                    continue;
+                }
+                $field_name = isset($field_set['field_name']) ? strval($field_set['field_name']) : '';
+                $existing_col_id = isset($field_set['column_id']) ? (int) $field_set['column_id'] : 0;
+                $has_existing_column = $existing_col_id > 0 && isset($existing_column_ids[$existing_col_id]);
+
+                if ($field_name !== '' && isset($skipped_undeclared[$field_name]) && !$has_existing_column) {
+                    continue;
+                }
+
+                if (isset($source_data[$field_name]['label']) && $source_data[$field_name]['label'] !== '') {
+                    $field_set['label'] = $source_data[$field_name]['label'];
+                }
+
+                $detection_mode = isset($field_set['detection_mode']) ? $field_set['detection_mode'] : '';
+                if ($detection_mode === 'disabled') {
+                    $updated_fields_map[] = $field_set;
+                    continue;
+                }
+
+                if ($field_name !== '' && isset($skipped_cap[$field_name])) {
+                    if ($this->search_field_name($original_fields_map, $field_name)) {
+                        $field_set['column_id'] = isset($field_set['column_id']) ? (int) $field_set['column_id'] : 0;
+                        $updated_fields_map[] = $field_set;
+                    }
+                    continue;
+                }
+
+                if ($field_name !== '' && isset($field_column_map[$field_name])) {
+                    $field_set['column_id'] = (int) $field_column_map[$field_name];
+                    $field_set['column_status'] = 'published';
+                } elseif (isset($field_set['column_id']) && (int) $field_set['column_id'] > 0) {
+                    $field_set['column_status'] = 'published';
+                }
+
+                $updated_fields_map[] = $field_set;
+            }
+
+            $event_params['fields_map'] = $updated_fields_map;
+            $event_params['table_columns'] = $plan['columns'];
+            $event_params['new_last_column_id'] = (int) $plan['last_column_id'];
+            $event_params['schema_plan'] = $plan;
+            $event_params['table_meta_needs_update'] = !empty($plan['needs_update'])
+                || $updated_fields_map !== $original_fields_map;
+
+            $this->new_last_column_id = $event_params['new_last_column_id'];
+            $this->table_meta_needs_update = $event_params['table_meta_needs_update'];
 
             return $event_params;
         }
@@ -653,57 +841,42 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
 
         public function update_table_columns($event_params)
         {
-            $fields_map = $event_params['fields_map'];
+            if (isset($event_params['schema_plan'])) {
+                return $event_params;
+            }
 
-            // error_log('update_table_columns $fields_map: ' . print_r($fields_map, true));
-            foreach ($fields_map as $key => $field_set) {
+            $fields_map = isset($event_params['fields_map']) && is_array($event_params['fields_map']) ? $event_params['fields_map'] : [];
+            $max_columns = defined('TABLESOME_MAX_COLUMNS_TO_READ')
+                ? (int) TABLESOME_MAX_COLUMNS_TO_READ
+                : Schema_Plan_Builder::DEFAULT_MAX_COLUMNS;
 
-                if ($field_set['detection_mode'] == 'disabled') {
+            foreach ($fields_map as $field_set) {
+                if (isset($field_set['detection_mode']) && $field_set['detection_mode'] == 'disabled') {
+                    continue;
+                }
+
+                $column_id = isset($field_set['column_id']) ? (int) $field_set['column_id'] : 0;
+                if ($column_id <= 0) {
                     continue;
                 }
 
                 $label_exists = (isset($field_set['label']) && !empty($field_set['label']));
+                $name = $label_exists ? $field_set['label'] : $field_set['field_name'];
 
-                // error_log('label_exists: ' . $label_exists);
-
-                // $name = $field_set['field_name'];
-                // $should_set_label = is_int($name) && $label_exists;
-                // error_log('$field_set: ' . print_r($field_set, true));
-                // error_log('is_int($name): ' . is_int($name));
-                // error_log('name: ' . $name);
-                // error_log('label: ' . $field_set['label']);
-                // error_log('should_set_label: ' . $should_set_label);
-
-                // if ($should_set_label) {
-                //     $name = $field_set['label'];
-                // }
-
-                if ($label_exists) {
-                    $name = $field_set['label'];
-                } else {
-                    $name = $field_set['field_name'];
-                }
-
-                $column = $this->get_column_from_table_columns($event_params['table_columns'], $field_set['column_id']);
+                $column = $this->get_column_from_table_columns($event_params['table_columns'], $column_id);
                 $column_format = $this->get_column_type($field_set['field_name'], $event_params);
 
                 if ($column == false) {
-                    // Is New Column
+                    if (count($event_params['table_columns']) >= $max_columns) {
+                        continue;
+                    }
                     $event_params['table_columns'][] = array(
-                        'id' => $field_set['column_id'],
+                        'id' => $column_id,
                         'name' => $name,
                         'format' => $column_format,
                     );
-
                 }
-
-                // $event_params = $this->update_table_meta_column($column_format, $field_set['column_id'], $event_params);
-
-            } // end foreach
-
-            // $this->update_postmeta($event_params);
-
-            // error_log('update_table_columns $event_params: ' . print_r($event_params, true));
+            }
 
             return $event_params;
         }
@@ -771,16 +944,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
                     continue;
                 }
 
-                // error_log("get_unmapped_fields() field_set: " . print_r($field_set, true));
-
-                // IMPORTANT
-                $this->table_meta_needs_update = true;
-
-                // // Set new column_id
-                // $this->new_last_column_id = $this->new_last_column_id + 1;
-
-                // $single_map['column_id'] = $this->new_last_column_id;
-                // $single_map['column_status'] = 'published';
                 $single_map['field_name'] = $field_name;
                 $single_map['field_type'] = $field_type;
                 if ($field_type == 'trigger_source') {
@@ -843,36 +1006,37 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\Tablesome_Add_Row')) {
 
         private function update_postmeta($event_params)
         {
-            if ($this->table_meta_needs_update) {
+            $needs_update = array_key_exists('table_meta_needs_update', $event_params)
+                ? !empty($event_params['table_meta_needs_update'])
+                : (bool) $this->table_meta_needs_update;
+
+            if ($needs_update) {
+                $new_last_column_id = isset($event_params['new_last_column_id'])
+                    ? (int) $event_params['new_last_column_id']
+                    : (int) $this->new_last_column_id;
                 $event_params['table_meta']['columns'] = $event_params['table_columns'];
-                $event_params['table_meta']['meta']['last_column_id'] = $this->new_last_column_id;
+                $event_params['table_meta']['meta']['last_column_id'] = $new_last_column_id;
                 $event_params['table_meta'] = set_tablesome_data($event_params['table_id'], $event_params['table_meta']);
             }
-
-            // error_log('update_postmeta');
-            // error_log('$this->table_meta_needs_update: ' . $this->table_meta_needs_update);
-            // error_log('update_postmeta $event_params[table_meta][columns]: ' . print_r($event_params['table_meta']['columns'], true));
 
             return $event_params;
         }
 
         private function update_triggers_meta($event_params)
         {
-            // error_log('update_triggers_meta');
-            // error_log('update_triggers_meta event_params[action_position]: ' . $event_params['action_position']);
-            // error_log('update_triggers_meta event_params[trigger_position]: ' . $event_params['trigger_position']);
-            if ($this->table_meta_needs_update) {
+            $needs_update = array_key_exists('table_meta_needs_update', $event_params)
+                ? !empty($event_params['table_meta_needs_update'])
+                : (bool) $this->table_meta_needs_update;
+
+            if ($needs_update) {
                 $match_columns = $event_params['fields_map'];
-                // $this->actionmeta['match_columns'] = $this->match_columns;
                 $triggersmeta = get_tablesome_table_triggers($event_params['table_id']);
 
-                // error_log('triggersmeta: ' . print_r($triggersmeta, true));
-                $triggersmeta[$event_params['trigger_position']]['actions'][$event_params['action_position']]['match_columns'] = $match_columns;
-                $triggersmeta = set_tablesome_table_triggers($event_params['table_id'], $triggersmeta);
+                if (is_array($triggersmeta) && isset($triggersmeta[$event_params['trigger_position']]['actions'][$event_params['action_position']])) {
+                    $triggersmeta[$event_params['trigger_position']]['actions'][$event_params['action_position']]['match_columns'] = $match_columns;
+                    set_tablesome_table_triggers($event_params['table_id'], $triggersmeta);
+                }
             }
-
-            // error_log("update_triggers_meta triggersmeta: " . print_r($triggersmeta, true));
-
         }
 
         private function is_valid_event($event_params)

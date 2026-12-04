@@ -29,16 +29,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\WP_Send_Mail')) {
          */
         private $async_email_handler = null;
 
-        protected $headers = [
-            "from" => '',
-            'cc' => '',
-            'bcc' => '',
-            'content_type' => '',
-        ];
-
-        // public function __construct() {
-        //     add_action('wp_mail_failed', [$this, 'onMailError'], 10, 1);
-        // }
         public function get_config()
         {
             return array(
@@ -75,46 +65,25 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\WP_Send_Mail')) {
                 return false;
             }
 
-            $this->set_mail_headers();
-            $async_handler = $this->get_async_handler();
-
+            $emails = array();
             foreach ($this->to_address_data as $data) {
                 $to_address_emails = $this->get_emails_by_prop_name($data, 'emails');
                 if (empty($to_address_emails)) {
                     continue;
                 }
 
-                $cc_emails = $this->get_emails_by_prop_name($data, 'cc');
-                if (!empty($cc_emails)) {
-                    $cc_emails_in_string = implode(",", $cc_emails);
-                    $this->headers['cc'] = "Cc: {$cc_emails_in_string}";
-                }
-
-                $bcc_emails = $this->get_emails_by_prop_name($data, 'bcc');
-                if (!empty($bcc_emails)) {
-                    $bcc_emails_in_string = implode(",", $bcc_emails);
-                    $this->headers['bcc'] = "Bcc: {$bcc_emails_in_string}";
-                }
-
-                // Build headers array for async handler
-                $headers_array = array_filter([
-                    $this->headers['from'],
-                    $this->headers['cc'],
-                    $this->headers['bcc'],
-                    $this->headers['content_type'],
-                ]);
-
-                $attachments = [];
-
-                // Queue email for async sending (or send sync if Action Scheduler unavailable)
-                $email_args = [
+                $emails[] = [
                     'to' => $to_address_emails,
                     'subject' => $this->subject_content,
                     'body' => $this->body_content,
-                    'headers' => $headers_array,
-                    'attachments' => $attachments,
+                    'headers' => $this->get_mail_headers($data),
+                    'attachments' => array(),
                 ];
+            }
 
+            // Synchronous mail hooks can invoke this same action while the queue drains.
+            $async_handler = $this->get_async_handler();
+            foreach ($emails as $email_args) {
                 $async_handler->queue_email($email_args);
             }
         }
@@ -160,10 +129,26 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\WP_Send_Mail')) {
             return true;
         }
 
-        private function set_mail_headers()
+        /**
+         * @param array<string, string> $recipient
+         * @return string[]
+         */
+        private function get_mail_headers(array $recipient): array
         {
-            $this->headers['from'] = "From: <{$this->from_email_address}>";
-            $this->headers['content_type'] = "Content-Type: {$this->get_content_type()}; charset=utf-8\r\n";
+            $headers = array("From: <{$this->from_email_address}>");
+
+            $cc = $this->get_emails_by_prop_name($recipient, 'cc');
+            if (!empty($cc)) {
+                $headers[] = 'Cc: ' . implode(',', $cc);
+            }
+
+            $bcc = $this->get_emails_by_prop_name($recipient, 'bcc');
+            if (!empty($bcc)) {
+                $headers[] = 'Bcc: ' . implode(',', $bcc);
+            }
+
+            $headers[] = "Content-Type: text/html; charset=utf-8\r\n";
+            return $headers;
         }
 
         private function get_emails_by_prop_name($email_data, $prop_name)
@@ -186,11 +171,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Actions\WP_Send_Mail')) {
                 }
             }
             return count($valid_emails) ? array_unique(array_values($valid_emails)) : [];
-        }
-
-        private function get_content_type()
-        {
-            return 'text/html';
         }
 
         private function get_subject_content()

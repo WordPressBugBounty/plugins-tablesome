@@ -2,6 +2,8 @@
 
 namespace Tablesome\Includes\Modules\Datatable;
 
+use Tablesome\Includes\Domain\Write_Outcome;
+
 if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
     class Record
     {
@@ -12,6 +14,8 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
         public $wpdb;
         public $myque;
         public $table_catalog;
+        /** @var Write_Outcome|null */
+        private $last_write_outcome = null;
 
         public function __construct()
         {
@@ -23,11 +27,42 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
 
         }
 
+        /**
+         * @return Write_Outcome
+         */
+        public function get_last_write_outcome()
+        {
+            if ($this->last_write_outcome instanceof Write_Outcome) {
+                return $this->last_write_outcome;
+            }
+
+            return Write_Outcome::unknown('no_write_recorded');
+        }
+
+        /**
+         * @param array $data
+         * @param array $insert_args
+         * @return array<string, mixed>
+         */
+        public function insert_with_outcome($data, $insert_args = [])
+        {
+            $result = $this->insert($data, $insert_args);
+            return array(
+                'result' => $result,
+                'outcome' => $this->get_last_write_outcome(),
+            );
+        }
+
         public function insert($data, $insert_args = [])
         {
+            $this->last_write_outcome = Write_Outcome::unknown('insert_pending');
+
             $post_id = isset($data['post_id']) ? $data['post_id'] : 0;
             /** Return, if post-id doesn't exists or that value is 0 */
-            if (empty($post_id)) {return false;}
+            if (empty($post_id)) {
+                $this->last_write_outcome = Write_Outcome::failed('Missing post_id.', 'invalid_post_id');
+                return false;
+            }
 
             /***
              * Add the default values  (like author_id, created_at, updated_at) to $data array if that array doesn't have.
@@ -36,27 +71,37 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
 
             $table_name = $this->table_catalog->get_table_name($post_id, 1);
 
-            // Move all properties in $data starting with "column_" to $data['content']
-            // foreach ($data as $key => $value) {
-            //     if (strpos($key, 'column_') === 0) {
-            //         $data['content'][$key] = $value;
-            //         unset($data[$key]);
-            //     }
-            // }
-
-            // error_log('insert $data : ' . print_r($data, true));
-            // error_log('insert $insert_args : ' . print_r($insert_args, true));
-          
             $is_duplicate = $this->check_if_duplicate($data, $table_name, $insert_args);
             $should_update = isset($insert_args['enable_duplication_prevention']) &&  isset($insert_args['on_duplicate']) && $insert_args['on_duplicate'] == 'update';
 
             $should_update = $is_duplicate && $should_update;
-            if($should_update) {
-                $record_id = $this->myque->update_record($data, $table_name, $insert_args);
-            } else {
-                $record_id = $this->myque->insert_record($data, $table_name, $insert_args);
+            if ($should_update) {
+                $record_result = $this->myque->update_record($data, $table_name, $insert_args);
+                $this->last_write_outcome = $this->myque->get_last_write_outcome();
+                if ($record_result === false || $this->last_write_outcome->is_failed()) {
+                    return false;
+                }
+                return !empty($record_result) ? $record_result : false;
             }
-            return !empty($record_id) ? $record_id : false;
+
+            $record_result = $this->myque->insert_record($data, $table_name, $insert_args);
+            $this->last_write_outcome = $this->myque->get_last_write_outcome();
+            if ($record_result === false || !is_array($record_result)) {
+                if ($this->last_write_outcome->is_persisted()) {
+                    $this->last_write_outcome = Write_Outcome::failed('Insert returned non-record result.', 'invalid_insert_response');
+                }
+                return false;
+            }
+
+            $record_id = isset($record_result['record_id']) && is_numeric($record_result['record_id']) ? (int) $record_result['record_id'] : 0;
+            if ($record_id <= 0) {
+                if ($this->last_write_outcome->is_persisted()) {
+                    $this->last_write_outcome = Write_Outcome::failed('Insert did not produce a positive record_id.', 'invalid_record_id');
+                }
+                return false;
+            }
+
+            return $record_result;
         }
 
         public function check_if_duplicate($data, $table_name, $insert_args)
@@ -108,12 +153,19 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
 
         public function update_single_record($table_name, $record_id, $user_record, $db_record_obj)
         {
+            $this->last_write_outcome = Write_Outcome::unknown('update_pending');
+
             $post_id = isset($user_record['post_id']) ? $user_record['post_id'] : 0;
 
             // error_log('update_single_record post_id: ' . $post_id);
 
             // Return, if post-id doesn't exists or the value as 0
             if (empty($record_id) || empty($post_id)) {
+                $this->last_write_outcome = Write_Outcome::failed(
+                    'Missing record_id or post_id.',
+                    'invalid_record_or_post_id',
+                    is_numeric($record_id) ? (int) $record_id : 0
+                );
                 return false;
             }
 
@@ -146,8 +198,15 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Record')) {
             // no-op from an actual storage error.
             if ($result === true || ($result === false && $this->wpdb->last_error === ''
                 && $this->wpdb->rows_affected === 0 && preg_match('/^\s*UPDATE\b/i', $this->wpdb->last_query))) {
+                $this->last_write_outcome = Write_Outcome::unchanged((int) $record_id, 'zero_change_update');
                 return 0;
             }
+            if ($result === false) {
+                $error_message = $this->wpdb->last_error !== '' ? (string) $this->wpdb->last_error : 'Database update failed.';
+                $this->last_write_outcome = Write_Outcome::failed($error_message, 'update_failed', (int) $record_id);
+                return false;
+            }
+            $this->last_write_outcome = Write_Outcome::updated((int) $record_id, is_int($result) ? $result : 1);
             return $result;
         }
 

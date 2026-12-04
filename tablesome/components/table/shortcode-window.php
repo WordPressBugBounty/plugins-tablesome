@@ -340,20 +340,24 @@ class Shortcode_Window
             return $this->invalid_filters();
         }
 
-        $formats = array_column($columns, 'format', 'id');
+        $columns_by_id = array_column($columns, null, 'id');
         $rules = [];
         foreach ($input as $filter) {
             $id = $filter['column'] ?? null;
             $operator = $filter['operator'] ?? null;
             $value = $filter['value'] ?? '';
-            if (!is_int($id) || !isset($formats[$id]) || !is_string($operator)
+            if (!is_int($id) || !isset($columns_by_id[$id]['format']) || !is_string($operator)
                 || (!is_string($value) && !is_int($value) && !is_float($value))) {
                 return $this->invalid_filters();
             }
-            $format = $formats[$id] === 'datetime' ? 'date' : $formats[$id];
+            $column = $columns_by_id[$id];
+            $format = $column['format'] === 'datetime' ? 'date' : $column['format'];
             $rule = ['column' => 'column_' . $id, 'format' => $format, 'operator' => $operator, 'value' => (string) $value];
             if (in_array($operator, ['empty', 'not_empty'], true)) {
                 $rules[] = $rule;
+                continue;
+            }
+            if ($format === 'dropdown' && $rule['value'] === '' && in_array($operator, ['is', 'is_not'], true)) {
                 continue;
             }
 
@@ -394,11 +398,18 @@ class Shortcode_Window
                 if (!in_array($operator, ['=', '!=', '<', '>', '<=', '>='], true)) {
                     return $this->invalid_filters();
                 }
-                if ($rule['format'] === 'number' && !is_numeric($value)) {
-                    continue;
+                if ($format === 'number') {
+                    $numeric_value = trim((string) $value);
+                    if (!is_numeric($numeric_value) || !is_finite((float) $numeric_value)) {
+                        continue;
+                    }
                 }
             } elseif (!in_array($operator, ['is', 'is_not', 'contains', 'does_not_contain', 'starts_with', 'ends_with'], true)) {
                 return $this->invalid_filters();
+            }
+            $default_caption = $column['link_default_text'] ?? '';
+            if (in_array($format, ['url', 'button'], true) && is_string($default_caption) && trim($default_caption) !== '') {
+                $rule['link_default_text'] = $default_caption;
             }
             $rules[] = $rule;
         }

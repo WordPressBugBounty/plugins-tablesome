@@ -1,15 +1,15 @@
-=== Tablesome Table - Contact Form DB - WPForms, CF7, Gravity, Forminator, Fluent ===
+=== Tablesome – Form Entries DB & Table for WPForms, CF7, Elementor & More ===
 Donate link: https://pauple.com
-Tags: table, email, contact form 7, wpforms, redirect
+Tags: table, contact form 7, wpforms, elementor forms, form entries
 Requires at least: 6.7
 Tested up to: 7.1
-Stable tag: 1.3.0
+Stable tag: 1.3.1
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Contributors: essekia, pauple, freemius
 
-Powerful Table, Form & Mail Automations. Form Entry Management (+ frontend table ), integrate with MailChimp, G Sheets, CF7, WPForms, Elementor, etc.
+Save & view form entries in searchable tables for Contact Form 7, WPForms, Elementor, Fluent, Forminator & Gravity Forms. Export CSV/XLSX & automate.
 
 == Description ==
 [Demo](https://demo.pauple.com/tablesome-demo/) | [Docs](https://tablesomewp.com/docs/) | [Get Pro](https://tablesomewp.com/) | [Test Beta](https://tablesomewp.com/beta-program/) |[Get Support](https://wordpress.org/support/plugin/tablesome/#new-topic-0) | [Submit Feature Requests](https://wordpress.org/support/plugin/tablesome/#new-topic-0)
@@ -196,6 +196,17 @@ We love to hear from our users and we try to integrate features that our users w
 5. Copy and paste the shortcode on the post.
 
 == Change Log ==
+
+= 1.3.1 =
+* Enhancement: Onboarding improvements.
+* Fix: Download CSV exports reliably when table titles contain special characters.
+* Fix: Preserve zero values, duplicate column headings, original text, and external file links in CSV and Excel exports.
+* Fix: Export empty tables reliably and keep formula-like CSV content as text.
+* Fix: Redirect reliably to onboarding after fresh plugin activation, including on `.local` development sites.
+* Fix: Prevent duplicate form tables on concurrent submissions, skip saving when a workflow has no active Add Row action, recreate missing table storage before saving, and raise the form column limit from 35 to 60.
+* Fix: Preserve standard WordPress.org plugin updates for Tablesome Free.
+* Fix: Make frontend table filters consistent across paginated and unpaginated views for text, number, dropdown, link, button, and checkbox columns.
+* Fix: Avoid false Fluent Forms detection on Ninja Tables sites, keep form discovery fast, and harden onboarding admin checks.
 
 = 1.3.0 =
 * New: Lightning-fast tables. Pages with tables now serve up to 8× more visitors, and the slowest loads drop from over 1 second to about 0.1 second.
@@ -511,6 +522,11 @@ Fix: Important Bug on creating new columns
 * Enhancement (Pro): Post Table (Replace Table Content with WP Query - action) Ability to add post url as a button
 * Fix: WPForms date loading incorrectly in Tables
 
+
+== Upgrade Notice ==
+
+= 1.3.1 =
+Recommended update: Onboarding improvements, reliable CSV and Excel exports, post-activation redirect fixes, duplicate form table prevention, a 60-column form limit, consistent frontend table filters, and restored WordPress.org updates for Tablesome Free.
 
 == Frequently Asked Questions ==
 

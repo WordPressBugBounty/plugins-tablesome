@@ -814,7 +814,9 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
             if (\is_wp_error($record_ids)) {
                 return $record_ids;
             }
-            $table_name = $this->table_catalog->get_table_name(isset($args['table_id']) ? $args['table_id'] : 0, 1);
+            $table_id = (int) ($args['table_id'] ?? 0);
+            $table_name = $this->table_catalog->get_table_name($table_id, 1);
+            $test_record_id = (int) get_post_meta($table_id, \Tablesome\Includes\Modules\Onboarding_Forms_Service::TEST_RECORD_META_KEY, true);
             $deleted_count = 0;
             foreach ($record_ids as $record_id) {
                 if (empty($table_name) || !$this->myque->delete_record($table_name, $record_id)) {
@@ -822,6 +824,9 @@ if (!class_exists('\Tablesome\Includes\Modules\Datatable\Records')) {
                         'status' => 500, 'deleted_records_count' => $deleted_count,
                         'deleted_record_ids' => array_slice($record_ids, 0, $deleted_count),
                     ]);
+                }
+                if ($record_id === $test_record_id) {
+                    \Tablesome\Includes\Modules\Onboarding_Forms_Service::clear_test_entry_metadata($table_id, $record_id);
                 }
                 $deleted_count++;
             }

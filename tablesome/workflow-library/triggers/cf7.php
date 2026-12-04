@@ -92,10 +92,6 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Cf7')) {
 
         public function get_post_fields($form_id, array $args = array())
         {
-            if (!is_plugin_active('contact-form-7/wp-contact-form-7.php')) {
-                return [];
-            }
-
             if (!class_exists('\WPCF7_ContactForm')) {
                 return [];
             }
@@ -190,8 +186,8 @@ if (!class_exists('\Tablesome\Workflow_Library\Triggers\Cf7')) {
                 return false;
             }
 
-            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : 0;
-            if (isset($trigger_data['form_id']) && $trigger_data['form_id'] == $trigger_source_id) {
+            $trigger_source_id = isset($trigger_meta['form_id']) ? $trigger_meta['form_id'] : '';
+            if (isset($trigger_data['form_id']) && $trigger_source_id !== '' && trim((string) $trigger_data['form_id']) === trim((string) $trigger_source_id)) {
                 return true;
             }
             return false;

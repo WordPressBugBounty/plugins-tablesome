@@ -42,6 +42,14 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Myque')) {
             return $response;
         }
 
+        /**
+         * @return \Tablesome\Includes\Domain\Write_Outcome
+         */
+        public function get_last_write_outcome()
+        {
+            return $this->mysql->get_last_write_outcome();
+        }
+
         public function insert_column($args, $response = array())
         {
             $response = $this->mysql->insert_column($args, $response);

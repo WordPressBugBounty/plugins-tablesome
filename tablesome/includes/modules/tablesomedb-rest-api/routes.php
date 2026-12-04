@@ -20,6 +20,7 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Routes')) {
             $tablesome_db = new \Tablesome\Includes\Modules\TablesomeDB_Rest_Api\TablesomeDB_Rest_Api();
             $workflow_api = new \Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Workflow_Rest_Api();
             $gsheet_api = new \Tablesome\Includes\Modules\TablesomeDB_Rest_Api\GSheet_Rest_Api();
+            $onboarding_api = new \Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Onboarding_Rest_Api();
             $hubspot = new \Tablesome\Workflow_Library\External_Apis\Hubspot();
             $shortcode_window = new \Tablesome\Components\Table\Shortcode_Window();
             $window_args = [
@@ -407,6 +408,72 @@ if (!class_exists('\Tablesome\Includes\Modules\TablesomeDB_Rest_Api\Routes')) {
                         'methods' => \WP_REST_Server::READABLE,
                         'callback' => array($workflow_api, 'run_oauth_health_check'),
                         'permission_callback' => array($tablesome_db, 'api_backend_permission'),
+                    ),
+                ),
+
+                // Onboarding Loop 1 Endpoints
+                array(
+                    'url' => '/onboarding/detected-forms',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::READABLE,
+                        'callback' => array($onboarding_api, 'get_detected_forms'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
+                    ),
+                ),
+                array(
+                    'url' => '/onboarding/record-breadcrumb',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => array($onboarding_api, 'record_breadcrumb'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
+                    ),
+                ),
+                array(
+                    'url' => '/onboarding/auto-save',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => array($onboarding_api, 'set_auto_save'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
+                    ),
+                ),
+                array(
+                    'url' => '/onboarding/enable-email-logs',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => array($onboarding_api, 'enable_email_logs'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
+                    ),
+                ),
+                array(
+                    'url' => '/onboarding/test-form-table',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => array($onboarding_api, 'test_form_table'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
+                    ),
+                ),
+                array(
+                    'url' => '/onboarding/confirm-table-open',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => array($onboarding_api, 'confirm_table_open'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
+                    ),
+                ),
+                array(
+                    'url' => '/onboarding/remove-test-entry',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => array($onboarding_api, 'remove_test_entry'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
+                    ),
+                ),
+                array(
+                    'url' => '/onboarding/load-sample-table',
+                    'args' => array(
+                        'methods' => \WP_REST_Server::CREATABLE,
+                        'callback' => array($onboarding_api, 'load_sample_table'),
+                        'permission_callback' => array($onboarding_api, 'permission_check'),
                     ),
                 ),
             );

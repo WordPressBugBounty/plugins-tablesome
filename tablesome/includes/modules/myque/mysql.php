@@ -2,16 +2,24 @@
 
 namespace Tablesome\Includes\Modules\Myque;
 
+use Tablesome\Includes\Domain\Write_Outcome;
+
 // Refactor this class
 
 // Query Builder for MySQL
 if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
     class Mysql
     {
+        // The exact binary64 midpoint between the largest finite value and overflow (2^1024 - 2^970).
+        private const BINARY64_OVERFLOW_MIDPOINT = '17976931348623158079372897140530341507993413271003782693617377898044496829276475094664901797758720709633028641669'
+            . '288791094655554785194040263065748867150582068190890200070838367627385484581771153176447573027006985557136695962'
+            . '2842914819860834936475292719074168444365510704342711559699508093042880177904174497792';
 
         public $wpdb;
         public $schema;
         public $table_catalog;
+        /** @var Write_Outcome|null */
+        private $last_write_outcome = null;
 
         public function __construct()
         {
@@ -19,6 +27,18 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             $this->wpdb = $wpdb;
             $this->schema = new \Tablesome\Includes\Modules\Myque\Schema();
             $this->table_catalog = new \Tablesome\Includes\Modules\Myque\TableCatalog();
+        }
+
+        /**
+         * @return Write_Outcome
+         */
+        public function get_last_write_outcome()
+        {
+            if ($this->last_write_outcome instanceof Write_Outcome) {
+                return $this->last_write_outcome;
+            }
+
+            return Write_Outcome::unknown('no_write_recorded');
         }
 
         /**
@@ -139,29 +159,30 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             return;
         }
 
-        public function insert_record($record, $table_name, $insert_args)
+        public function insert_record($record, $table_name, $insert_args = array())
         {
             // error_log('insert_record $record : ' . print_r($record, true));
             // error_log('insert_record $table_name : ' . print_r($table_name, true));
             global $wpdb;
+            $db = $this->wpdb ?: $wpdb;
 
-            // For debugging purposes only
-            // $this->get_columns($table_name);
-
-            $response = '';
+            $this->last_write_outcome = Write_Outcome::unknown('insert_pending');
 
             $table_name = $this->normalize_tablesome_table_name($table_name);
             if ($table_name === false) {
                 error_log('insert_record: invalid table name');
-                return 0;
+                $this->last_write_outcome = Write_Outcome::failed('Invalid table name.', 'invalid_table');
+                return false;
             }
 
-            if (!isset($record) || is_null($record)) {
-                return 0;
+            if (!isset($record) || is_null($record) || !is_array($record)) {
+                $this->last_write_outcome = Write_Outcome::failed('Invalid record payload.', 'invalid_record');
+                return false;
             }
 
             if (count($record) == 0) {
-                return 0;
+                $this->last_write_outcome = Write_Outcome::failed('Empty record payload.', 'empty_record');
+                return false;
             }
 
             // Filter to only valid column names, keeping columns and values in sync
@@ -177,7 +198,8 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             }
 
             if (empty($columns)) {
-                return 0;
+                $this->last_write_outcome = Write_Outcome::failed('No valid columns to insert.', 'no_valid_columns');
+                return false;
             }
 
             $query = "INSERT INTO $table_name (" . implode(", ", $columns) . ") SELECT " . implode(", ", $values);
@@ -187,7 +209,9 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             $enabled_limit_submission = isset($insert_args['enable_submission_limit']) && $insert_args['enable_submission_limit'] == 1 ? true : false;
             $submission_limit = isset($insert_args['max_allowed_submissions']) && !empty($insert_args['max_allowed_submissions']) ? intval($insert_args['max_allowed_submissions']) : 100;
             $prevent_field_column = isset($insert_args['prevent_field_column']) ? $this->sanitize_column_name($insert_args['prevent_field_column']) : "";
-            $can_add_prevent_query = ($enabled_prevent_duplication || $enabled_limit_submission);
+            $has_duplication_condition = ($enabled_prevent_duplication && !empty($prevent_field_column) && isset($record[$prevent_field_column]));
+            $has_limit_condition = $enabled_limit_submission;
+            $can_add_prevent_query = ($has_duplication_condition || $has_limit_condition);
 
             if ($can_add_prevent_query) {
                 // WHERE clause
@@ -195,8 +219,8 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
                 $query .= " "; // space
                 $query .= "WHERE ";
 
-                if ($enabled_prevent_duplication && !empty($prevent_field_column) && isset($record[$prevent_field_column])) {
-                    $query .= $wpdb->prepare(
+                if ($has_duplication_condition) {
+                    $query .= $db->prepare(
                         "NOT EXISTS (SELECT 1 FROM " . $table_name . " WHERE `" . $prevent_field_column . "` = %s ) ",
                         $record[$prevent_field_column]
                     );
@@ -204,33 +228,67 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
 
                 $query .= " "; // space
 
-                if ($enabled_prevent_duplication && $enabled_limit_submission) {
+                if ($has_duplication_condition && $has_limit_condition) {
                     $query .= "AND ";
                 }
 
-                if ($enabled_limit_submission) {
+                if ($has_limit_condition) {
                     $query .= "cnt < " . $submission_limit . ";";
                 }
             }
 
-            $insert_success_bool = $wpdb->query($query);
-            $inserted_record_id = $wpdb->insert_id;
-            // $inserted_record_id = $wpdb->query("SELECT LAST_INSERT_ID();");
-            // error_log('$inserted_record_id : ' . $inserted_record_id);
+            $insert_result = $db->query($query);
+            $rows_affected = isset($db->rows_affected) ? (int) $db->rows_affected : (is_int($insert_result) ? $insert_result : 0);
+            $inserted_record_id = isset($db->insert_id) ? (int) $db->insert_id : 0;
+            $last_error = isset($db->last_error) ? trim((string) $db->last_error) : '';
+
+            if ($insert_result === false) {
+                $error_message = $last_error !== '' ? $last_error : 'Database insert query failed.';
+                error_log('insert_record: ' . $error_message);
+                $this->last_write_outcome = Write_Outcome::failed($error_message, 'query_failed');
+                return false;
+            }
+
+            if ($rows_affected <= 0) {
+                if ($last_error !== '') {
+                    error_log('insert_record: ' . $last_error);
+                    $this->last_write_outcome = Write_Outcome::failed($last_error, 'query_error');
+                    return false;
+                }
+                if ($can_add_prevent_query) {
+                    $this->last_write_outcome = Write_Outcome::skipped_policy('conditional_insert_skipped');
+                } else {
+                    $this->last_write_outcome = Write_Outcome::failed('Insert affected zero rows.', 'zero_rows_affected');
+                }
+                return false;
+            }
+
+            if ($inserted_record_id <= 0) {
+                $error_message = $last_error !== '' ? $last_error : 'Insert affected rows without a positive insert_id.';
+                error_log('insert_record: ' . $error_message);
+                $this->last_write_outcome = Write_Outcome::failed($error_message, 'missing_insert_id');
+                return false;
+            }
+
+            $this->last_write_outcome = Write_Outcome::inserted($inserted_record_id, $rows_affected);
             $record['record_id'] = $inserted_record_id;
 
-            // error_log('mysql->insert_record $record : ' . print_r($record, true));
             return $record;
         }
 
-        public function update_record($record, $table_name, $insert_args)
+        public function update_record($record, $table_name, $insert_args = array())
         {
             // error_log('update_record $record : ' . print_r($record, true));
+            global $wpdb;
+            $db = $this->wpdb ?: $wpdb;
+
+            $this->last_write_outcome = Write_Outcome::unknown('update_pending');
 
             $table_name = $this->normalize_tablesome_table_name($table_name);
             if ($table_name === false) {
                 error_log('update_record: invalid table name');
-                return $record;
+                $this->last_write_outcome = Write_Outcome::failed('Invalid table name.', 'invalid_table');
+                return false;
             }
 
             $prevent_field_column = isset($insert_args['prevent_field_column']) ? $this->sanitize_column_name($insert_args['prevent_field_column']) : "";
@@ -238,10 +296,10 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
 
             if (empty($prevent_field_column)) {
                 error_log('update_record: invalid prevent_field_column');
-                return $record;
+                $this->last_write_outcome = Write_Outcome::failed('Invalid prevent_field_column.', 'invalid_prevent_field');
+                return false;
             }
 
-            global $wpdb;
             $assignments = [];
             foreach ($record as $key => $value) {
                 $sanitized_key = $this->sanitize_column_name($key);
@@ -254,15 +312,62 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
 
             if (empty($assignments)) {
                 error_log('update_record: no valid columns to update');
-                return $record;
+                $this->last_write_outcome = Write_Outcome::failed('No valid columns to update.', 'no_valid_columns');
+                return false;
             }
 
             $query = "UPDATE `$table_name` SET " . implode(", ", $assignments);
-            $query = $wpdb->prepare(
+            $query = $db->prepare(
                 $query . " WHERE `$prevent_field_column` = %s LIMIT 1;",
                 $prevent_field_value
             );
-            $wpdb->query($query);
+            $update_result = $db->query($query);
+            $rows_affected = isset($db->rows_affected) ? (int) $db->rows_affected : 0;
+            $last_error = isset($db->last_error) ? trim((string) $db->last_error) : '';
+
+            if ($update_result === false) {
+                $error_message = $last_error !== '' ? $last_error : 'Database update query failed.';
+                error_log('update_record: ' . $error_message);
+                $this->last_write_outcome = Write_Outcome::failed($error_message, 'update_failed');
+                return false;
+            }
+
+            $raw_matched_id = $db->get_var(
+                $db->prepare(
+                    "SELECT id FROM `{$table_name}` WHERE `{$prevent_field_column}` = %s LIMIT 1",
+                    $prevent_field_value
+                )
+            );
+            $lookup_error = isset($db->last_error) ? trim((string) $db->last_error) : '';
+            $matched_id = is_numeric($raw_matched_id) ? (int) $raw_matched_id : 0;
+
+            if ($lookup_error !== '') {
+                error_log('update_record lookup: ' . $lookup_error);
+                $this->last_write_outcome = Write_Outcome::failed($lookup_error, 'update_lookup_failed', $matched_id);
+                return false;
+            }
+
+            if ($last_error !== '') {
+                $this->last_write_outcome = Write_Outcome::failed($last_error, 'update_error', $matched_id);
+                return false;
+            }
+
+            if ($rows_affected > 0) {
+                if ($matched_id > 0) {
+                    $this->last_write_outcome = Write_Outcome::updated($matched_id, $rows_affected);
+                } else {
+                    $this->last_write_outcome = Write_Outcome::unknown('updated_without_matched_id');
+                }
+            } elseif ($matched_id > 0) {
+                $this->last_write_outcome = Write_Outcome::unchanged($matched_id, 'zero_change_update');
+            } else {
+                $this->last_write_outcome = Write_Outcome::unchanged(0, 'no_matching_row');
+            }
+
+            if ($matched_id > 0) {
+                $record['record_id'] = $matched_id;
+            }
+
             return $record;
         }   
 
@@ -568,10 +673,14 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
                     ? $this->get_window_date_sql($column, $operator, $filter)
                     : $this->get_window_number_sql($column, $operator, $value);
             }
+            if ($format === 'dropdown' && in_array($operator, ['is', 'is_not'], true)) {
+                $comparison = $operator === 'is' ? '=' : '<>';
+                return $this->wpdb->prepare("CAST(COALESCE($column, '') AS BINARY) $comparison CAST(%s AS BINARY)", $value);
+            }
 
             $expressions = ["COALESCE($column, '')"];
             if (in_array($format, ['url', 'button'], true)) {
-                $expressions = $this->window_link_expressions($field, $fields);
+                $expressions = $this->window_link_expressions($field, $fields, $filter['link_default_text'] ?? '');
             } elseif ($format === 'textarea' && $this->supports_regexp_replace()) {
                 $expressions = ["REGEXP_REPLACE(COALESCE($column, ''), '<[^>]+>', '')"];
             }
@@ -580,25 +689,29 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             foreach ($expressions as $expression) {
                 $matches[] = $this->get_window_text_sql($expression, $operator, $value);
             }
-            return '(' . implode(' OR ', $matches) . ')';
+            $join = in_array($operator, ['is_not', 'does_not_contain'], true) ? ' AND ' : ' OR ';
+            return '(' . implode($join, $matches) . ')';
         }
 
-        private function window_link_expressions($field, array $fields)
+        private function window_link_expressions($field, array $fields, $default_caption = '')
         {
-            $stored = "COALESCE(`$field`, '')";
-            if (!in_array($field . '_meta', $fields, true)) {
-                return [$stored, "''"];
+            $url = "COALESCE(`$field`, '')";
+            $label = 'NULL';
+            if (in_array($field . '_meta', $fields, true)) {
+                $meta = "`{$field}_meta`";
+                $json = "CASE WHEN JSON_VALID($meta) THEN $meta ELSE '{}' END";
+                $string_field = static function ($key) use ($json) {
+                    $value = "JSON_EXTRACT(($json), '$.$key')";
+                    $text = "JSON_UNQUOTE($value)";
+                    return "CASE WHEN JSON_TYPE($value) = 'STRING' AND LENGTH($text) > 0 THEN $text END";
+                };
+                $url = "COALESCE(" . $string_field('value') . ", $url)";
+                $label = $string_field('linkText');
             }
-
-            $meta = "`{$field}_meta`";
-            $json = "CASE WHEN JSON_VALID($meta) THEN $meta ELSE '{}' END";
-            $string_field = static function ($key) use ($json) {
-                $value = "JSON_EXTRACT(($json), '$.$key')";
-                return "CASE WHEN JSON_TYPE($value) = 'STRING' THEN NULLIF(JSON_UNQUOTE($value), '') END";
-            };
-            $url = $string_field('value');
-            $label = $string_field('linkText');
-            return ["COALESCE($url, $stored)", "COALESCE($label, '')"];
+            $fallback = $default_caption === ''
+                ? "''"
+                : $this->wpdb->prepare("CASE WHEN LENGTH($url) > 0 THEN %s ELSE '' END", $default_caption);
+            return [$url, "COALESCE($label, $fallback)"];
         }
 
         private function get_window_number_sql($column, $operator, $value)
@@ -607,17 +720,84 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             if (!is_numeric($value)) {
                 return '0 = 1';
             }
-            $number = $this->window_decimal_expression($column);
-            return $this->wpdb->prepare("$number $operator CAST(%s AS DECIMAL(65, 12))", $value);
+            $approximate = (float) $value;
+            if (!is_finite($approximate)) {
+                return '0 = 1';
+            }
+
+            $number = $this->window_number_expression($column, true);
+            if ($approximate == 0 || abs($approximate) === PHP_FLOAT_MAX) {
+                return $this->wpdb->prepare("$number $operator (%s + 0e0)", $value);
+            }
+
+            // Break binary64 ties using decimal text. This preserves exact comparison even for
+            // 53-digit values rounding to the former DECIMAL(65, 12) range boundary.
+            [$mantissa, $exponent] = array_pad(explode('e', strtolower(ltrim($value, '+-')), 2), 2, '0');
+            $digit_text = str_replace('.', '', $mantissa);
+            $operand_digits = ltrim($digit_text, '0');
+            $integer_part = explode('.', $mantissa, 2)[0];
+            $operand_power = strlen($integer_part) - (strlen($digit_text) - strlen($operand_digits)) - 1 + (int) $exponent;
+            [$significand, $decimal_power] = $this->window_decimal_parts("TRIM($column)");
+            $sign = $approximate < 0 ? -1 : 1;
+            return $this->wpdb->prepare(
+                "CASE WHEN $number = (%s + 0e0) THEN
+                    (%d * CASE WHEN $decimal_power <> %d THEN SIGN($decimal_power - (%d))
+                        ELSE STRCMP(CAST(TRIM(TRAILING '0' FROM $significand) AS BINARY), CAST(%s AS BINARY))
+                    END) $operator 0
+                    ELSE $number $operator (%s + 0e0) END",
+                $value,
+                $sign,
+                $operand_power,
+                $operand_power,
+                rtrim($operand_digits, '0'),
+                $value
+            );
         }
 
-        private function window_decimal_expression($column)
+        private function window_number_expression($column, $floating_point = false)
         {
             $trimmed = "TRIM($column)";
+            $number = $floating_point
+                ? $this->window_finite_number_expression($trimmed)
+                : "CAST($trimmed AS DECIMAL(65, 12))";
             return $this->wpdb->prepare(
-                "CASE WHEN $trimmed REGEXP %s THEN CAST($trimmed AS DECIMAL(65, 12)) END",
+                "CASE WHEN $trimmed REGEXP %s THEN $number END",
                 '^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$'
             );
+        }
+
+        private function window_finite_number_expression($text)
+        {
+            // The caller has checked the decimal grammar. Inspect the magnitude before conversion,
+            // because both engines can clamp an overflow or fail the query at the exact midpoint.
+            [$significand, $decimal_power] = $this->window_decimal_parts($text);
+            $midpoint = self::BINARY64_OVERFLOW_MIDPOINT;
+            $double = "($text + 0e0)";
+
+            return "CASE
+                WHEN LENGTH($text) < 309 AND LOCATE('e', LOWER($text)) = 0 THEN $double
+                WHEN LENGTH($significand) = 0 OR $decimal_power < -324 THEN 0e0
+                WHEN $decimal_power > 308 OR ($decimal_power = 308
+                    AND CAST($significand AS BINARY) >= CAST('$midpoint' AS BINARY)) THEN NULL
+                ELSE $double END";
+        }
+
+        private function window_decimal_parts($text)
+        {
+            $unsigned = "TRIM(LEADING '+' FROM TRIM(LEADING '-' FROM LOWER($text)))";
+            $mantissa = "SUBSTRING_INDEX($unsigned, 'e', 1)";
+            $digits = "REPLACE($mantissa, '.', '')";
+            $significand = "TRIM(LEADING '0' FROM $digits)";
+            $exponent_text = "SUBSTRING_INDEX($unsigned, 'e', -1)";
+            $exponent_digits = "TRIM(LEADING '0' FROM TRIM(LEADING '+' FROM TRIM(LEADING '-' FROM $exponent_text)))";
+            // An 11-digit exponent exceeds the maximum number of digits a LONGTEXT value can hold.
+            $exponent_size = "CASE WHEN LENGTH($exponent_digits) > 10 THEN 10000000000
+                ELSE CAST(CONCAT('0', $exponent_digits) AS SIGNED) END";
+            $exponent = "CASE WHEN LOCATE('e', $unsigned) = 0 THEN 0
+                WHEN LEFT($exponent_text, 1) = '-' THEN -($exponent_size) ELSE ($exponent_size) END";
+            $decimal_power = "(CAST(LENGTH(SUBSTRING_INDEX($mantissa, '.', 1)) AS SIGNED)
+                - CAST(LENGTH($digits) AS SIGNED) + CAST(LENGTH($significand) AS SIGNED) - 1 + ($exponent))";
+            return [$significand, $decimal_power];
         }
 
         private function get_window_text_sql($expression, $operator, $value)
@@ -775,7 +955,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
                     if ($order_each_column && $value === 'rank_order' && !empty($args['editor_window'])) {
                         $column = $this->window_rank_expression($args['table_name']);
                     } elseif ($order_each_column && in_array($value, $args['numeric_orderby'] ?? [], true)) {
-                        $column = $this->window_decimal_expression($column);
+                        $column = $this->window_number_expression($column);
                     } elseif ($order_each_column && in_array($value, $args['date_orderby'] ?? [], true)) {
                         $column = $this->window_date_expression($column);
                     } elseif ($order_each_column && in_array($value, $args['link_orderby'] ?? [], true)) {
@@ -1738,8 +1918,12 @@ if (!class_exists('\Tablesome\Includes\Modules\Myque\Mysql')) {
             $table_id = intval($table_id);
             $table_name = TABLESOME_TABLE_NAME . '_' . $table_id;
             $table_name = $wpdb->prefix . $table_name;
+            $test_record_id = (int) get_post_meta($table_id, \Tablesome\Includes\Modules\Onboarding_Forms_Service::TEST_RECORD_META_KEY, true);
             $query = "DELETE FROM `$table_name`";
             $result = $wpdb->query($query);
+            if ($result !== false) {
+                \Tablesome\Includes\Modules\Onboarding_Forms_Service::clear_test_entry_metadata($table_id, $test_record_id);
+            }
             return $result;
         }
 

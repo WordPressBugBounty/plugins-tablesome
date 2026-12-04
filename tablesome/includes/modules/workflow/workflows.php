@@ -35,13 +35,16 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Workflows')) {
 
                 $triggers_meta = get_tablesome_table_triggers($table->ID);
 
-                if (!isset($triggers_meta) || empty($triggers_meta)) {
+                if (!is_array($triggers_meta) || empty($triggers_meta)) {
                     continue;
                 }
 
                 // $free_trigger_applied = false;
 
                 foreach ($triggers_meta as $trigger_position => $trigger_meta) {
+                    if (!is_array($trigger_meta)) {
+                        continue;
+                    }
                     $trigger_props = [
                         'trigger_meta' => $trigger_meta,
                         'table_id' => $table->ID,
@@ -82,7 +85,7 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Workflows')) {
 
                 $triggers_meta = get_tablesome_table_triggers($table->ID);
 
-                if (!isset($triggers_meta) || empty($triggers_meta)) {
+                if (!is_array($triggers_meta) || empty($triggers_meta)) {
                     continue;
                 }
 
@@ -90,14 +93,6 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Workflows')) {
                 $free_trigger_applied = false;
 
                 foreach ($triggers_meta as $trigger_position => $trigger_meta) {
-                    $trigger_props = [
-                        'trigger_meta' => $trigger_meta,
-                        'table_id' => $table->ID,
-                        'trigger_position' => $trigger_position,
-                        'trigger_source_data' => $trigger_source_data,
-                        'trigger_class' => $trigger_class,
-                    ];
-
                     if (true == ($free_trigger_applied && !$this->is_premium_user)) {
                         continue;
                     }
@@ -109,7 +104,17 @@ if (!class_exists('\Tablesome\Includes\Modules\Workflow\Workflows')) {
                         $free_trigger_applied = true;
                     }
 
-                    $trigger_id = isset($trigger_meta['trigger_id']) ? $trigger_meta['trigger_id'] : 0;
+                    // Malformed entries still consume their stored Free slot.
+                    if (!is_array($trigger_meta)) {
+                        continue;
+                    }
+                    $trigger_props = [
+                        'trigger_meta' => $trigger_meta,
+                        'table_id' => $table->ID,
+                        'trigger_position' => $trigger_position,
+                        'trigger_source_data' => $trigger_source_data,
+                        'trigger_class' => $trigger_class,
+                    ];
 
                     $is_trigger_valid = $this->is_trigger_valid($trigger_props);
 

@@ -44,9 +44,29 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             add_action( 'admin_menu', [$this, 'add_system_info_menu'], 11 );
             add_action( 'admin_menu', [$this, 'add_external_links_as_a_submenus'], 11 );
             add_action( 'admin_menu', [$this, 'add_event_log_menu'] );
+            add_action( 'admin_init', array($this, 'track_version_boot_early'), 5 );
             add_action( 'admin_init', array($this, 'admin_init_hook') );
             add_action( 'admin_init', [new \Tablesome\Includes\Modules\Review_Notification(), 'init'] );
             add_action( 'admin_init', [new \Tablesome\Includes\Modules\Feature_Notice(), 'init'] );
+            add_action(
+                'added_post_meta',
+                array($this, 'maybe_invalidate_elementor_forms_cache'),
+                10,
+                4
+            );
+            add_action(
+                'updated_post_meta',
+                array($this, 'maybe_invalidate_elementor_forms_cache'),
+                10,
+                4
+            );
+            add_action(
+                'deleted_post_meta',
+                array($this, 'maybe_invalidate_elementor_forms_cache'),
+                10,
+                4
+            );
+            add_action( 'admin_init', [new \Tablesome\Includes\Modules\Admin_Onboarding_Presenter(), 'init'] );
             // Initialize OAuth Health Monitor for proactive token refresh and admin notifications
             $this->oauth_health_monitor = new \Tablesome\Includes\Modules\OAuth_Health_Monitor();
             // Tell admins when the OpenAI Generate Text action fails instead of failing silently
@@ -73,7 +93,6 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
             } );
             new \Tablesome\Includes\Settings\Settings();
             $this->cron = new \Tablesome\Includes\Cron();
-            add_action( 'tablesome/send_data_to_amplitude', [$this->cron, 'run'] );
             add_action(
                 'admin_action_duplicate_the_tablesome_table',
                 [$this, 'duplicate_table'],
@@ -119,18 +138,37 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
         }
 
         public function after_plan_change( $change, $current_plan ) {
+            $plan_name = '';
+            if ( is_object( $current_plan ) && isset( $current_plan->name ) && is_scalar( $current_plan->name ) ) {
+                $plan_name = (string) $current_plan->name;
+            } elseif ( is_scalar( $current_plan ) && !is_bool( $current_plan ) ) {
+                $plan_name = (string) $current_plan;
+            }
             $event_params = array(
-                'change'       => $change,
-                'current_plan' => $current_plan,
+                'change'    => ( is_scalar( $change ) && !is_bool( $change ) ? (string) $change : '' ),
+                'plan_name' => $plan_name,
             );
             $dispatcher = new \Tablesome\Includes\Tracking\Dispatcher_Mixpanel();
             $dispatcher->send_single_event( 'plan_change', $event_params );
         }
 
+        public function track_version_boot_early() {
+            ( new \Tablesome\Includes\Tracking\Controller() )->maybe_track_version_boot();
+        }
+
+        public function maybe_invalidate_elementor_forms_cache(
+            $meta_id,
+            $object_id,
+            $meta_key,
+            $meta_value = ''
+        ) {
+            if ( $meta_key === '_elementor_data' ) {
+                delete_transient( \Tablesome\Includes\Tracking\Model::ELEMENTOR_FORMS_TRANSIENT );
+            }
+        }
+
         public function dispatch_save_settings_event( $request ) {
-            $event_params = $request;
-            // error_log('dispatch_save_settings_event');
-            // error_log(print_r($request, true));
+            $event_params = ( is_array( $request ) ? $request : array() );
             $dispatcher = new \Tablesome\Includes\Tracking\Dispatcher_Mixpanel();
             $dispatcher->send_single_event( 'save_settings', $event_params );
         }
@@ -256,7 +294,9 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
         // Belows are callback functions of adding Actions order wise
         public function init_hook() {
             $this->setGlobalCurrentUserID();
-            $this->cron->action( 'start' );
+            if ( wp_next_scheduled( $this->cron->cron_action_hook ) ) {
+                $this->cron->action( 'clear' );
+            }
             /*  Tablesome Table-Actions Ajax Hooks */
             new \Tablesome\Includes\Ajax_Handler();
             if ( is_admin() ) {
@@ -595,10 +635,11 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                     ],
                 ],
                 [
-                    'name'     => 'tablesome-onboarding',
-                    'title'    => __( "Getting Started", "tablesome" ),
-                    'menu'     => __( "Getting Started", "tablesome" ),
-                    'callback' => [
+                    'name'       => 'tablesome-onboarding',
+                    'capability' => 'manage_options',
+                    'title'      => __( "Getting Started", "tablesome" ),
+                    'menu'       => __( "Getting Started", "tablesome" ),
+                    'callback'   => [
                         'controller' => new \Tablesome\Includes\Pages\Onboarding(),
                         'method'     => 'render',
                     ],
@@ -621,19 +662,27 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
         }
 
         public function add_submenu_page( $submenu_page ) {
-            add_submenu_page(
+            $hook = add_submenu_page(
                 'edit.php?post_type=' . TABLESOME_CPT,
                 /* main menu slug */
                 $submenu_page["title"],
                 /* page title */
                 $submenu_page["menu"],
                 /* page submenu title */
-                'manage_categories',
+                $submenu_page['capability'] ?? 'manage_categories',
                 /* page roles and capability needed*/
                 $submenu_page["name"],
                 /* page name */
                 array($submenu_page["callback"]["controller"], $submenu_page["callback"]["method"])
             );
+            if ( $hook && $submenu_page['name'] === 'tablesome-onboarding' ) {
+                add_action( 'load-' . $hook, static function () {
+                    add_action( 'in_admin_header', static function () {
+                        remove_all_actions( 'admin_notices' );
+                        remove_all_actions( 'all_admin_notices' );
+                    }, PHP_INT_MAX );
+                } );
+            }
         }
 
         public function add_system_info_menu() {
@@ -968,28 +1017,36 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                 'rest_nonce'     => wp_create_nonce( 'wp_rest' ),
                 'edit_table_url' => admin_url( 'edit.php?post_type=' . TABLESOME_CPT . '&action=edit&post=0&page=tablesome_admin_page' ),
                 'api_endpoints'  => array(
-                    'prefix'                      => get_rest_url( null, 'tablesome/v1/tables/' ),
-                    'save_table'                  => get_rest_url( null, 'tablesome/v1/tables' ),
-                    'import_records'              => get_rest_url( null, 'tablesome/v1/tables/import' ),
-                    'store_api_key'               => get_rest_url( null, 'tablesome/v1/tablesome-api-keys/' ),
-                    'workflow_posts_data'         => $url,
-                    'workflow_posts'              => get_rest_url( null, 'tablesome/v1/workflow/posts?' ),
-                    'workflow_fields'             => get_rest_url( null, 'tablesome/v1/workflow/fields?' ),
-                    'workflow_terms'              => get_rest_url( null, 'tablesome/v1/workflow/terms?' ),
-                    'workflow_taxonomies'         => get_rest_url( null, 'tablesome/v1/workflow/taxonomies?' ),
-                    'workflow_user_roles'         => get_rest_url( null, 'tablesome/v1/workflow/get-user-roles?' ),
-                    'workflow_post_types'         => get_rest_url( null, 'tablesome/v1/workflow/get-post-types?' ),
-                    'workflow_users'              => get_rest_url( null, 'tablesome/v1/workflow/get-users?' ),
-                    'get_oauth_data'              => get_rest_url( null, 'tablesome/v1/workflow/get-oauth-data?' ),
-                    'delete_oauth_data'           => get_rest_url( null, 'tablesome/v1/workflow/delete-oauth-data?' ),
-                    'get_access_token'            => get_rest_url( null, 'tablesome/v1/workflow/get-access-token' ),
-                    'get-spreadsheet-data'        => get_rest_url( null, 'tablesome/v1/workflow/get-spreadsheet-data' ),
-                    'hubspot_deal_pipelines'      => get_rest_url( null, 'tablesome/v1/workflow/get-hubspot-deal-pipelines' ),
-                    'hubspot_deal_properties'     => get_rest_url( null, 'tablesome/v1/workflow/get-hubspot-deal-properties' ),
-                    'oauth_status'                => get_rest_url( null, 'tablesome/v1/oauth/status' ),
-                    'oauth_status_by_integration' => get_rest_url( null, 'tablesome/v1/oauth/status/' ),
-                    'oauth_refresh'               => get_rest_url( null, 'tablesome/v1/oauth/refresh/' ),
-                    'oauth_health_check'          => get_rest_url( null, 'tablesome/v1/oauth/health-check' ),
+                    'prefix'                        => get_rest_url( null, 'tablesome/v1/tables/' ),
+                    'save_table'                    => get_rest_url( null, 'tablesome/v1/tables' ),
+                    'import_records'                => get_rest_url( null, 'tablesome/v1/tables/import' ),
+                    'store_api_key'                 => get_rest_url( null, 'tablesome/v1/tablesome-api-keys/' ),
+                    'workflow_posts_data'           => $url,
+                    'workflow_posts'                => get_rest_url( null, 'tablesome/v1/workflow/posts?' ),
+                    'workflow_fields'               => get_rest_url( null, 'tablesome/v1/workflow/fields?' ),
+                    'workflow_terms'                => get_rest_url( null, 'tablesome/v1/workflow/terms?' ),
+                    'workflow_taxonomies'           => get_rest_url( null, 'tablesome/v1/workflow/taxonomies?' ),
+                    'workflow_user_roles'           => get_rest_url( null, 'tablesome/v1/workflow/get-user-roles?' ),
+                    'workflow_post_types'           => get_rest_url( null, 'tablesome/v1/workflow/get-post-types?' ),
+                    'workflow_users'                => get_rest_url( null, 'tablesome/v1/workflow/get-users?' ),
+                    'get_oauth_data'                => get_rest_url( null, 'tablesome/v1/workflow/get-oauth-data?' ),
+                    'delete_oauth_data'             => get_rest_url( null, 'tablesome/v1/workflow/delete-oauth-data?' ),
+                    'get_access_token'              => get_rest_url( null, 'tablesome/v1/workflow/get-access-token' ),
+                    'get-spreadsheet-data'          => get_rest_url( null, 'tablesome/v1/workflow/get-spreadsheet-data' ),
+                    'hubspot_deal_pipelines'        => get_rest_url( null, 'tablesome/v1/workflow/get-hubspot-deal-pipelines' ),
+                    'hubspot_deal_properties'       => get_rest_url( null, 'tablesome/v1/workflow/get-hubspot-deal-properties' ),
+                    'oauth_status'                  => get_rest_url( null, 'tablesome/v1/oauth/status' ),
+                    'oauth_status_by_integration'   => get_rest_url( null, 'tablesome/v1/oauth/status/' ),
+                    'oauth_refresh'                 => get_rest_url( null, 'tablesome/v1/oauth/refresh/' ),
+                    'oauth_health_check'            => get_rest_url( null, 'tablesome/v1/oauth/health-check' ),
+                    'onboarding_detected_forms'     => get_rest_url( null, 'tablesome/v1/onboarding/detected-forms' ),
+                    'onboarding_record_breadcrumb'  => get_rest_url( null, 'tablesome/v1/onboarding/record-breadcrumb' ),
+                    'onboarding_test_form_table'    => get_rest_url( null, 'tablesome/v1/onboarding/test-form-table' ),
+                    'onboarding_confirm_table_open' => get_rest_url( null, 'tablesome/v1/onboarding/confirm-table-open' ),
+                    'onboarding_remove_test_entry'  => get_rest_url( null, 'tablesome/v1/onboarding/remove-test-entry' ),
+                    'onboarding_load_sample_table'  => get_rest_url( null, 'tablesome/v1/onboarding/load-sample-table' ),
+                    'onboarding_auto_save'          => get_rest_url( null, 'tablesome/v1/onboarding/auto-save' ),
+                    'onboarding_enable_email_logs'  => get_rest_url( null, 'tablesome/v1/onboarding/enable-email-logs' ),
                 ),
                 'feature_flags'  => array(
                     'hubspot_upsert_deal' => pauple_is_feature_active( 'hubspot_upsert_deal' ),
@@ -997,6 +1054,17 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                 'smart_fields'   => ( function_exists( 'get_tablesome_action_smart_fields' ) ? get_tablesome_action_smart_fields() : array() ),
                 "site_domain"    => $_SERVER['SERVER_NAME'],
             );
+            $screen = ( function_exists( 'get_current_screen' ) ? get_current_screen() : null );
+            if ( $screen && $screen->id === TABLESOME_CPT . '_page_tablesome-onboarding' ) {
+                $admin_path = 'edit.php?post_type=' . TABLESOME_CPT;
+                $email_logs = \Tablesome\Includes\Modules\Onboarding::email_logs_table_ids();
+                $email_table_id = $email_logs['publish'];
+                $tablesome_ajax_object['integrations_url'] = admin_url( $admin_path . '&page=tablesome-settings#tab=integrations' );
+                $tablesome_ajax_object['video_guides_url'] = 'https://tablesomewp.com/docs/video-tutorials/';
+                $tablesome_ajax_object['email_logs_enabled'] = $email_table_id > 0;
+                $tablesome_ajax_object['email_logs_edit_url'] = ( $email_table_id ? ( new \Tablesome\Includes\Modules\Onboarding_Forms_Service() )->build_edit_url( $email_table_id ) : '' );
+                $tablesome_ajax_object['telemetry_opted_in'] = ( new \Tablesome\Includes\Tracking\Controller() )->can_track();
+            }
             // Only public cookie scope metadata is localized. Visitor tokens are
             // generated by the browser, so cached HTML never shares a token.
             $tablesome_ajax_object['redirect_cookie_paths'] = array_values( array_unique( [COOKIEPATH, SITECOOKIEPATH, '/'] ) );
@@ -1043,35 +1111,9 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
         }
 
         public function get_email_logs_trigger_table_info() {
-            $tables = get_posts( array(
-                'post_type'      => TABLESOME_CPT,
-                'orderby'        => 'ID',
-                'post_status'    => 'publish, draft',
-                'order'          => 'DESC',
-                'posts_per_page' => -1,
-            ) );
-            $email_logs_trigger_publish_table_id = 0;
-            $email_logs_trigger_draft_table_id = 0;
-            foreach ( $tables as $table ) {
-                $status = $table->post_status;
-                $triggersmeta = get_tablesome_table_triggers( $table->ID );
-                if ( empty( $triggersmeta ) ) {
-                    continue;
-                }
-                foreach ( $triggersmeta as $triggermeta ) {
-                    $integration = ( isset( $triggermeta['integration'] ) ? $triggermeta['integration'] : '' );
-                    $trigger_id = ( isset( $triggermeta['trigger_id'] ) ? $triggermeta['trigger_id'] : 0 );
-                    $is_email_logs_trigger_action = $integration == 'email' && $trigger_id == 8;
-                    // select first draft table ID
-                    if ( $is_email_logs_trigger_action && $status == 'draft' && empty( $email_logs_trigger_draft_table_id ) ) {
-                        $email_logs_trigger_draft_table_id = $table->ID;
-                    }
-                    // select first published table ID
-                    if ( $is_email_logs_trigger_action && $status == 'publish' && empty( $email_logs_trigger_publish_table_id ) ) {
-                        $email_logs_trigger_publish_table_id = $table->ID;
-                    }
-                }
-            }
+            $ids = \Tablesome\Includes\Modules\Onboarding::email_logs_table_ids();
+            $email_logs_trigger_publish_table_id = $ids['publish'];
+            $email_logs_trigger_draft_table_id = $ids['draft'];
             if ( $email_logs_trigger_publish_table_id ) {
                 // action URL for seeing email logs table
                 $url = wp_nonce_url( add_query_arg( array(
@@ -1120,8 +1162,8 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
                 return;
             }
             tablesome_track_event( 'enable_email_logs', 'onboarding_page' );
-            $table_id = ( new \Tablesome\Includes\Modules\Onboarding() )->create_email_logs_table( 'publish' );
-            if ( $table_id ) {
+            $table_id = ( new \Tablesome\Includes\Modules\Onboarding() )->enable_email_logs();
+            if ( !is_wp_error( $table_id ) && $table_id ) {
                 $onboarding_page_url = $this->get_onboarding_url( 'CREATED_EMAIL_LOGS_TRIGGER_TABLE' );
             } else {
                 // redirect to create new table page
@@ -1145,22 +1187,22 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
 
         public function publish_table() {
             global $pluginator_security_agent;
-            // check_admin_referer('tablesome_publish_table');
-            // Nonce verification
-            if ( !isset( $_GET['tablesome_publish_table'] ) || !wp_verify_nonce( $_GET['tablesome_publish_table'], TABLESOME_PLUGIN_BASE ) ) {
+            if ( !current_user_can( 'manage_options' ) ) {
+                return;
+            }
+            $nonce = $_GET['tablesome_publish_table_nonce'] ?? $_GET['tablesome_publish_table'] ?? '';
+            if ( !is_string( $nonce ) || !wp_verify_nonce( wp_unslash( $nonce ), TABLESOME_PLUGIN_BASE ) ) {
                 $default_params['status'] = 'SESSION_EXPIRED';
                 wp_safe_redirect( $pluginator_security_agent->add_query_arg( $default_params, admin_url( 'edit.php' ) ) );
                 exit;
             }
-            // $draft_table_id = isset($_GET['draft_table_id']) ? $_GET['draft_table_id'] : 0;
-            $draft_table_id = tablesome_get_method( 'draft_table_id', 0 );
-            // error_log('$draft_table_id : ' . $draft_table_id);
-            if ( !current_user_can( 'manage_options' ) || empty( $draft_table_id ) ) {
+            $draft_table_id = absint( tablesome_get_method( 'draft_table_id', 0 ) );
+            if ( !$draft_table_id ) {
                 return;
             }
             // publish table
             $table = get_post( $draft_table_id );
-            if ( empty( $table ) ) {
+            if ( !$table || $table->post_type !== TABLESOME_CPT ) {
                 // add error message
                 $onboarding_page_url = $this->get_onboarding_url( 'INVALID_POST_ID' );
                 wp_redirect( $onboarding_page_url );
@@ -1175,11 +1217,14 @@ if ( !class_exists( '\\Tablesome\\Includes\\Actions' ) ) {
         }
 
         public function redirect_to_table() {
-            // $table_id = isset($_GET['table_id']) ? $_GET['table_id'] : 0;
-            $table_id = tablesome_get_method( 'table_id', 0 );
-            $url = esc_url( admin_url( 'edit.php?post_type=' . TABLESOME_CPT . '&action=edit&post=' . $table_id . '&page=tablesome_admin_page' ) );
+            if ( !current_user_can( 'manage_options' ) ) {
+                return;
+            }
+            check_admin_referer( TABLESOME_PLUGIN_BASE, 'tablesome_redirect_to_table_nonce' );
+            $table_id = absint( tablesome_get_method( 'table_id', 0 ) );
+            $url = admin_url( 'edit.php?post_type=' . TABLESOME_CPT . '&action=edit&post=' . $table_id . '&page=tablesome_admin_page' );
             tablesome_track_event( 'view_email_logs', 'onboarding_page' );
-            wp_redirect( $url );
+            wp_safe_redirect( $url );
             exit;
         }
 
